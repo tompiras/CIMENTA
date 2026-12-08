@@ -1706,7 +1706,7 @@ html { scrollbar-width: thin; scrollbar-color: rgba(17,17,17,.32) transparent; }
 /* Réalisations sur mobile : 3 chantiers, puis « Voir les autres réalisations » */
 .rx-all-wrap { display: none; }
 @media (max-width: 700px) {
-  html body .rx-list:not(.rx-open) .rx-pairs > .rx:nth-child(n+2) { display: none; }
+  html body .rx-list:not(.rx-open) .rx-pairs > .rx:nth-child(n+3) { display: none; }
   .rx-all-wrap { display: flex; justify-content: center; margin-top: 56px; }
   .rx-list.rx-open + .rx-all-wrap { display: none; }
   .rx-all {
