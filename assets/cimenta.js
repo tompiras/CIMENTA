@@ -203,6 +203,22 @@
     });
   }
 
+  // Lien direct vers un chantier (/#rx-…) : sur mobile la liste est repliée, on l'ouvre puis on descend au chantier (10/12/2026)
+  function rxGoToHash() {
+    var id = decodeURIComponent((window.location.hash || '').slice(1));
+    if (!/^rx-/.test(id) || !rxList) return;
+    var el = document.getElementById(id);
+    if (!el || !rxList.contains(el)) return;
+    if (el.offsetParent === null) {
+      rxList.classList.add('rx-open');
+      if (rxAll) rxAll.setAttribute('aria-expanded', 'true');
+    }
+    requestAnimationFrame(function () { requestAnimationFrame(function () { el.scrollIntoView({ block: 'start' }); }); });
+  }
+  rxGoToHash();
+  window.addEventListener('hashchange', rxGoToHash);
+  window.addEventListener('load', function () { if (/^#rx-/.test(window.location.hash)) setTimeout(rxGoToHash, 50); });
+
   // Écran d'accueil : un clic le ferme
   var gate = document.getElementById('gate');
   if (gate) {
