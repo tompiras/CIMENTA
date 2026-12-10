@@ -1757,3 +1757,12 @@ html { scrollbar-width: thin; scrollbar-color: rgba(17,17,17,.32) transparent; }
  html body .footer .f-legal{justify-content:flex-start!important;gap:0!important}
  html body .footer .f-legal a+a{border-left:1px solid rgba(249,249,247,.2);margin-left:10px;padding-left:10px}
 }
+
+/* Page locaux professionnels : réalisations alimentées automatiquement depuis l'accueil (10/12/2026) */
+@media (max-width: 700px) {
+  #realisations-pro .pg-apts.pg-auto { gap: 28px 10px !important; }
+  #realisations-pro .pg-apts.pg-auto > :first-child { grid-column: auto; }
+  #realisations-pro .pg-apts.pg-auto > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  html body .msec:not(#_)#realisations-pro .pg-apts.pg-auto h3 { margin-top: 12px !important; font-size: 14px !important; line-height: 1.35 !important; }
+  html body .msec:not(#_)#realisations-pro .pg-apts.pg-auto p { font-size: 11.5px !important; }
+}
