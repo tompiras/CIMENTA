@@ -203,6 +203,23 @@
     });
   }
 
+  // Lien vers une réalisation (#rx-…, depuis les pages services) : sur mobile, la réalisation peut être
+  // cachée derrière « Voir les autres réalisations ». On ouvre la liste puis on descend jusqu'à elle.
+  var rxGoTo = function () {
+    var id = decodeURIComponent((location.hash || '').slice(1));
+    if (!rxList || id.indexOf('rx-') !== 0) return;
+    var el = document.getElementById(id);
+    if (!el || !rxList.contains(el)) return;
+    if (!el.offsetParent || !el.getBoundingClientRect().height) {
+      rxList.classList.add('rx-open');
+      if (rxAll) rxAll.setAttribute('aria-expanded', 'true');
+    }
+    var go = function () { el.scrollIntoView({ block: 'start' }); };
+    requestAnimationFrame(function () { go(); setTimeout(go, 400); });
+  };
+  if (document.readyState === 'complete') rxGoTo(); else window.addEventListener('load', rxGoTo);
+  window.addEventListener('hashchange', rxGoTo);
+
   // Écran d'accueil : un clic le ferme
   var gate = document.getElementById('gate');
   if (gate) {
