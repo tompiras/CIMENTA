@@ -7,7 +7,7 @@
 <meta name="description" content="Promenez-vous dans votre future maison.">
 <meta name="theme-color" content="#12130f">
 <link rel="icon" href="icone.png"><link rel="apple-touch-icon" href="icone.png">
-<meta property="og:type" content="website"><meta property="og:title" content="La bergerie, visite 3D"><meta property="og:description" content="Garnier &amp; Partners et Cimenta Construction"><meta property="og:image" content="apercu.jpg">
+<meta property="og:type" content="website"><meta property="og:title" content="La bergerie, visite 3D"><meta property="og:description" content="Garnier &amp; Partners et Cimenta Construction"><meta property="og:image" content="https://cimenta.fr/bergerie/apercu.jpg">
 
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 
@@ -818,7 +818,7 @@ const bgM=new T.MeshStandardMaterial({color:'#000',emissive:'#ffe8c8',emissiveMa
 let A=null,SD=new T.Vector3(),skyT=null,mode='or',need=true,lastM=new T.Matrix4(),still=0,insNow=false;const NMAX=FAST?12:240;
 function backdrop(){const R0=230,o=V(700,800,53.2),q=new T.Mesh(new T.CylinderGeometry(R0,R0,R0*.2,96,1,true),bgM);q.userData.far=1;q.position.set(o.x,o.y+R0*.1-R0*.022,o.z);G.add(q);const mt=m.ground.clone();mt.vertexColors=true;mt.color.set('#fff');mt.map=null;mt.normalMap=null;const rg=new T.RingGeometry(58,R0,180,60),pa=rg.attributes.position,co=new Float32Array(pa.count*3),cc=new T.Color(),c2=new T.Color('#4d5a33'),PAL=['#7f8753','#8d8a58','#6f7d48','#958f62','#77854f'];for(let i=0;i<pa.count;i++){const x=pa.getX(i),y=pa.getY(i),r=Math.hypot(x,y),u=Math.floor((x*.9+y*.35)/34+.35*Math.sin(y/40)),w=Math.floor((y*.9-x*.35)/26+.3*Math.sin(x/37));cc.set(PAL[((u*7+w*13)%5+5)%5]).multiplyScalar(.93+.07*Math.sin((x*.9+y*.35)*1.9)).lerp(c2,smooth(Math.max(0,(r-120)/110))*.75);co.set([cc.r,cc.g,cc.b],i*3)}rg.setAttribute('color',new T.BufferAttribute(co,3));const fl=new T.Mesh(rg,mt);fl.userData.far=1;fl.rotation.x=-Math.PI/2;fl.position.set(X(1000),Y(52.1),Z(900));G.add(fl);const f2=new T.Mesh(new T.CircleGeometry(80,90),new T.MeshStandardMaterial({color:'#7d7f52',roughness:1}));f2.userData.far=1;f2.rotation.x=-Math.PI/2;f2.position.set(X(1000),Y(51.85),Z(900));G.add(f2)}
 function relight(){if(A)A.dispose();RM.k='';const pr=R.getPixelRatio();S.environment=skyT;S.background=skyT;A=new(FAST?Lite:Acc)(S,SD,{i:0,k:mode},innerWidth*pr|0,innerHeight*pr|0);A.env=skyT;need=true}
-const BKV=1797404533;let stir=false,EXI=2.9,EXN=3.9,EXP=2.9;const skE={or:1.15,jour:1.25};let lampK=1.6,dayK=2.6;
+const BKV=1797405693;let stir=false,EXI=2.9,EXN=3.9,EXP=2.9;const skE={or:1.15,jour:1.25};let lampK=1.6,dayK=2.6;
 function live(ins){if(R.shadowMap.autoUpdate){A.sd=SD;A.shadows(false);A.lamp.intensity=0;const c=V(780,760,55);A.sun.position.copy(c).addScaledVector(SD,80);A.sun.intensity=mode==='or'?7:6;A.sky.position.copy(c).addScaledVector(new T.Vector3(.2,1,.1).normalize(),80);A.sky.intensity=0;A.amb.intensity=1.9}A.amb.intensity=1.9;BK.ev.value=1;BK.op.value.setScalar(st.roof?0:.4);A.reset();A.direct();cam.updateMatrixWorld();R.setRenderTarget(A.rt);R.autoClear=true;R.render(S,cam);R.setRenderTarget(A.sum);R.autoClear=false;A.add.render(R);R.autoClear=true;A.n=1;A.show()}
 // ===== chargement des cartes de lumière et reflets de la pièce
 function light(c,P){return c.job||(c.job=light0(c,P).catch(e=>{c.job=null;throw e}))}
