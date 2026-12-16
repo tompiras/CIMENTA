@@ -232,7 +232,8 @@ m.alu=M('#34373a',{roughness:.6});m.black=M('#1b1a19',{roughness:.5});m.dark=M('
 m.white=M('#efe9dd',{roughness:.45});m.copper=M('#8f8a82',{metalness:.6,roughness:.5});m.grey=M('#a9a195');m.car=m.grey;m.blue=m.ocre;
 m.brass=M('#b08a4e',{metalness:1,roughness:.28});m.mirror=M('#f2f2f0',{metalness:1,roughness:.02});m.terra=M('#b98c6c',{roughness:.85});m.cer=M('#d8c9b0',{roughness:.55});m.cer2=M('#8d7a64',{roughness:.7});m.cer3=M('#efe6d6',{roughness:.4});
 m.rock=new T.MeshStandardMaterial({color:'#b3a592',roughness:1,normalMap:m.ground.normalMap});
-m.trunk=new T.MeshStandardMaterial({color:'#857a6b',normalMap:m.ground.normalMap,roughness:1});
+if(matchMedia('(pointer:coarse)').matches||innerWidth<800)m.trunk=new T.MeshStandardMaterial({color:'#857a6b',normalMap:m.ground.normalMap,roughness:1});
+else{const p1=(r,g,b,s)=>{const t=new T.DataTexture(new Uint8Array([r,g,b,255]),1,1);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;if(s)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;return t};m.trunk=new T.MeshStandardMaterial({color:'#fff',map:p1(133,122,107,1),normalMap:p1(128,128,255),roughness:1})}
 for(const k of['leafv','tilev'])m[k]=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:k==='tilev'?.9:.65});
 m.glow=new T.MeshStandardMaterial({color:'#000',emissive:'#ffb469',emissiveIntensity:9});
 setM('plaf',gen(512,[2,2],(u,v)=>{const a=fb(u,v,6,6,4,3),b=fb(u,v,70,60,2,2),c=mixc(hx('#efebe3'),hx('#f8f5ef'),clamp(a*.9+(b-.5)*.2,0,1));return[...c,a*.003+b*.0005]},1),{roughness:.95,side:T.DoubleSide});
@@ -768,6 +769,12 @@ async function fuse(c,rects,W,H){// rects : Uint16 [x,y,w,h] par pièce déplié
  c.G.traverse(q=>{if(q.isMesh&&!q.userData.bk&&q.material.isMeshStandardMaterial&&!q.material.transparent&&!q.material.emissiveMap&&!q.material.userData.bk&&!q.material.userData.ns)q.material=bkm(q.material,true)});
  c.bad=bad;c.nm=nm}
 const bkC=new Map(),bkm=(t,pb)=>{const k=t.uuid+pb;let n=bkC.get(k);if(!n)bkC.set(k,n=bakeMat(t,pb));return n};
+// ===== photos de matières (ordinateur seulement), posées une fois la visite affichée
+async function photosMat(){const L=[['stone',2,2],['poutre',1.83,1.83,'wood'],['wood',1.83,1.83],['sofa',.335,.335],['beam',1.83,1.83,'wood'],['trunk',1,1]];
+ const im=n=>new T.ImageBitmapLoader().setOptions({imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'}).loadAsync('t/'+n+'.webp?'+BKV);
+ const put=(t,g,w,h)=>{t.dispose();t.isDataTexture=false;t.source=new T.Source(g);t.repeat.set(1/w,1/h);t.needsUpdate=true};
+ for(const[k,w,h,n]of L){try{const[a,b]=await Promise.all([im(k),im((n||k)+'_n')]);put(m[k].map,a,w,h);put(m[k].normalMap,b,w,h);need=true;await new Promise(r=>setTimeout(r,60))}catch(e){console.warn('matière',k,e)}}
+ RM.c.clear();RM.k='';need=true;window.__ph=1}
 // ===== moteur léger pour téléphone : lumière précalculée, une seule image par vue, finesse adaptée, ombres calculées une fois
 const NL=12;let fsc=.75,fcap=1,fem=0,fnb=0;
 class Lite{constructor(S2,sd,v,W,H){this.S=S2;this.sd=sd;this.v=v;this.lite=true;this.GI=false;
@@ -818,7 +825,7 @@ const bgM=new T.MeshStandardMaterial({color:'#000',emissive:'#ffe8c8',emissiveMa
 let A=null,SD=new T.Vector3(),skyT=null,mode='or',need=true,lastM=new T.Matrix4(),still=0,insNow=false;const NMAX=FAST?12:240;
 function backdrop(){const R0=230,o=V(700,800,53.2),q=new T.Mesh(new T.CylinderGeometry(R0,R0,R0*.2,96,1,true),bgM);q.userData.far=1;q.position.set(o.x,o.y+R0*.1-R0*.022,o.z);G.add(q);const mt=m.ground.clone();mt.vertexColors=true;mt.color.set('#fff');mt.map=null;mt.normalMap=null;const rg=new T.RingGeometry(58,R0,180,60),pa=rg.attributes.position,co=new Float32Array(pa.count*3),cc=new T.Color(),c2=new T.Color('#4d5a33'),PAL=['#7f8753','#8d8a58','#6f7d48','#958f62','#77854f'];for(let i=0;i<pa.count;i++){const x=pa.getX(i),y=pa.getY(i),r=Math.hypot(x,y),u=Math.floor((x*.9+y*.35)/34+.35*Math.sin(y/40)),w=Math.floor((y*.9-x*.35)/26+.3*Math.sin(x/37));cc.set(PAL[((u*7+w*13)%5+5)%5]).multiplyScalar(.93+.07*Math.sin((x*.9+y*.35)*1.9)).lerp(c2,smooth(Math.max(0,(r-120)/110))*.75);co.set([cc.r,cc.g,cc.b],i*3)}rg.setAttribute('color',new T.BufferAttribute(co,3));const fl=new T.Mesh(rg,mt);fl.userData.far=1;fl.rotation.x=-Math.PI/2;fl.position.set(X(1000),Y(52.1),Z(900));G.add(fl);const f2=new T.Mesh(new T.CircleGeometry(80,90),new T.MeshStandardMaterial({color:'#7d7f52',roughness:1}));f2.userData.far=1;f2.rotation.x=-Math.PI/2;f2.position.set(X(1000),Y(51.85),Z(900));G.add(f2)}
 function relight(){if(A)A.dispose();RM.k='';const pr=R.getPixelRatio();S.environment=skyT;S.background=skyT;A=new(FAST?Lite:Acc)(S,SD,{i:0,k:mode},innerWidth*pr|0,innerHeight*pr|0);A.env=skyT;need=true}
-const BKV=1797405693;let stir=false,EXI=2.9,EXN=3.9,EXP=2.9;const skE={or:1.15,jour:1.25};let lampK=1.6,dayK=2.6;
+const BKV=1797436040;let stir=false,EXI=2.9,EXN=3.9,EXP=2.9;const skE={or:1.15,jour:1.25};let lampK=1.6,dayK=2.6;
 function live(ins){if(R.shadowMap.autoUpdate){A.sd=SD;A.shadows(false);A.lamp.intensity=0;const c=V(780,760,55);A.sun.position.copy(c).addScaledVector(SD,80);A.sun.intensity=mode==='or'?7:6;A.sky.position.copy(c).addScaledVector(new T.Vector3(.2,1,.1).normalize(),80);A.sky.intensity=0;A.amb.intensity=1.9}A.amb.intensity=1.9;BK.ev.value=1;BK.op.value.setScalar(st.roof?0:.4);A.reset();A.direct();cam.updateMatrixWorld();R.setRenderTarget(A.rt);R.autoClear=true;R.render(S,cam);R.setRenderTarget(A.sum);R.autoClear=false;A.add.render(R);R.autoClear=true;A.n=1;A.show()}
 // ===== chargement des cartes de lumière et reflets de la pièce
 function light(c,P){return c.job||(c.job=light0(c,P).catch(e=>{c.job=null;throw e}))}
@@ -884,8 +891,8 @@ R.setAnimationLoop(t=>{const dt=Math.min(.05,(t-t0)/1000);t0=t;if(st.walk)step(d
  else{if(room(ins))need=true;if(need||mv>2e-4){still=0;R.shadowMap.autoUpdate=need||stir;stir=false;live(ins);need=false;R.shadowMap.autoUpdate=true}
  else if(++still>8&&A.n<NMAX){if(still===9){A.reset();A.v={i:ins?1:0,k:mode};BK.ev.value=0;stir=true}const b=FAST?1:3;for(let k=0;k<b;k++)A.pass(cam);if(A.n>=(FAST?16:24))A.show()}}
  place()});
-if(!window.BAKE){await light(cur,st.P).catch(e=>{console.error(e);cur.lit=true});bkUse(cur);relight()}
+if(!window.BAKE){await light(cur,st.P).catch(e=>{console.error(e);cur.lit=true});bkUse(cur);relight();if(!FAST&&!/sansphoto/.test(location.search))photosMat()}
 setTimeout(()=>{const l=document.getElementById('load'),end=()=>{l.classList.add('off');setTimeout(()=>l.remove(),800)};l.classList.add('ready');document.getElementById('gt').textContent='Entrer';document.getElementById('g1').onclick=end;document.getElementById('g2').onclick=()=>{end();tour(true)}},400);
-window.__v={cam,orb,V,st,show,go,S,get cur(){return cur},X,Z,T,houseTop,R,bakeAll:null,get cur(){return cur},BK,RO,HB,K,T,dense,get A(){return A},NMAX,look(p,c){cam.position.copy(p);yaw=Math.atan2(p.x-c.x,p.z-c.z);pitch=Math.atan2(c.y-p.y,Math.hypot(c.x-p.x,c.z-p.z))}};
+window.__v={cam,orb,V,st,show,go,S,get cur(){return cur},X,Z,T,houseTop,R,m,bakeAll:null,get cur(){return cur},BK,RO,HB,K,T,dense,get A(){return A},NMAX,look(p,c){cam.position.copy(p);yaw=Math.atan2(p.x-c.x,p.z-c.z);pitch=Math.atan2(c.y-p.y,Math.hypot(c.x-p.x,c.z-p.z))}};
 </script>
 </body></html>
