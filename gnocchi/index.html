@@ -96,7 +96,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-l
 .leg ol{list-style:none;margin:0;padding:0}.leg li button{display:grid;grid-template-columns:30px 1fr auto;width:100%;text-align:left;min-height:33px;align-items:center;border-top:1px solid var(--hair)}
 .leg li span:first-child{color:var(--gold);font-variant-numeric:tabular-nums}.leg li span:last-child{color:var(--mist);font-size:13px}.leg li button:hover,.leg li button.on{color:var(--gold)}
 #px{position:absolute;right:30px;top:26px;width:48px;height:48px;display:grid;place-items:center}#px:hover{color:var(--gold)}
-#veil{position:absolute;inset:0;background:var(--night);opacity:0;pointer-events:none;transition:opacity .22s}#veil.on{opacity:1}
+#veil{position:absolute;inset:0;background:var(--night);opacity:0;pointer-events:none;transition:opacity .16s}#veil.on{opacity:1}
 /* ouverture */
 #load{position:absolute;inset:0;z-index:9;background:var(--night);transition:opacity 1s,visibility 1s;overflow:hidden}
 #load.off{opacity:0;visibility:hidden}
@@ -560,7 +560,7 @@ function portes(dt){let mv=false;for(const d of doors){const q=overview?9:Math.h
 // ----- interface
 const rooms=$('rooms');for(const n of ORD){if(n==='Dégagement'||n==='Îlot de cuisson'||n==='Façade')rooms.append(document.createElement('i'));const b=document.createElement('button'),im=new Image();im.alt='';im.width=132;im.height=82;im.src='i/'+ORD.indexOf(n)+'.jpg';b.append(im,n);b.dataset.n=n;b.onclick=()=>{tour(false);jump(n)};rooms.append(b)}
 function caption(){$('nm').textContent=last;$('ar').textContent=V[last].i;const b=[...rooms.children].find(q=>q.dataset.n===last);if(b)rooms.scrollTo({left:b.offsetLeft-rooms.clientWidth/2+b.clientWidth/2,behavior:'smooth'})}
-function jump(n){const v=$('veil');v.classList.add('on');setTimeout(()=>{go(n);setTimeout(()=>v.classList.remove('on'),110)},230)}
+function jump(n){const v=$('veil');v.classList.add('on');setTimeout(()=>{go(n);requestAnimationFrame(()=>requestAnimationFrame(()=>v.classList.remove('on')))},170)}
 const shift=d=>jump(ORD[(ORD.indexOf(last)+d+ORD.length)%ORD.length]);
 function tour(on){tourOn=on;clearInterval(tourT);$('tour').setAttribute('aria-pressed',on);if(on){shift(1);tourT=setInterval(()=>shift(1),7500)}}
 function ui(){$('pd').textContent=st8.soir?'La salle le soir, lumières allumées':'Le jour entre par la vitrine';document.body.classList.toggle('walk',!overview);$('a1').setAttribute('aria-pressed',!st8.soir);$('a2').setAttribute('aria-pressed',st8.soir);$('s1').setAttribute('aria-pressed',!st8.res&&!st8.lam);$('s3').setAttribute('aria-pressed',!st8.res&&st8.lam);$('s2').setAttribute('aria-pressed',st8.res);for(const k of['fl','tab','glo','lu','est'])$('o_'+k).setAttribute('aria-pressed',st8[k]);$('roof').setAttribute('aria-pressed',overview);for(const b of rooms.children)if(b.dataset.n)b.setAttribute('aria-pressed',b.dataset.n===last)}
@@ -579,6 +579,10 @@ const KM={ArrowUp:'f',ArrowDown:'b',ArrowLeft:'tl',ArrowRight:'tr',KeyW:'f',KeyS
 for(const b of $('pad').querySelectorAll('button')){const k=b.dataset.k;b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);keys[k]=1;tour(false)};b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>keys[k]=0}
 let dr=null;const el=R.domElement;el.addEventListener('pointerdown',e=>{op(false);ia(false);tour(false);if(!overview){dr={x:e.clientX,y:e.clientY,id:e.pointerId};el.setPointerCapture(e.pointerId)}});el.addEventListener('pointermove',e=>{if(!dr||e.pointerId!==dr.id)return;const k=cam.fov/innerHeight*Math.PI/180*1.15;yaw+=(e.clientX-dr.x)*k;pit=clamp(pit+(e.clientY-dr.y)*k,-1.2,1.35);dr.x=e.clientX;dr.y=e.clientY;face()});el.addEventListener('pointerup',()=>dr=null);el.addEventListener('pointercancel',()=>dr=null);
 el.addEventListener('wheel',e=>{if(overview)return;e.preventDefault();cam.fov=clamp(cam.fov+e.deltaY*.03,28,84);cam.updateProjectionMatrix();need=true},{passive:false});
+// effets préparés tous ensemble avant l'affichage ; la carte graphique n'a jamais plus de deux calculs d'avance
+const FQ=[];function calme(){const g=R.getContext();while(FQ.length&&g.getSyncParameter(FQ[0],g.SYNC_STATUS)===g.SIGNALED)g.deleteSync(FQ.shift());return FQ.length}
+function pace(){const g=R.getContext();FQ.push(g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE,0));g.flush()}
+async function effets(){const vide=new T.Scene(),cp=R.clippingPlanes,L=[];for(const p of[PLC,[]]){R.clippingPlanes=p;R.setRenderTarget(A.rt);R.render(vide,cam);R.setRenderTarget(A.rt);L.push(R.compileAsync(S,cam))}R.clippingPlanes=cp;R.render(vide,cam);R.render(vide,cam);R.setRenderTarget(null);await Promise.all(L).catch(()=>{})}
 const NMAX=FAST?24:72;
 if(SHOT)await(async()=>{const Q=new URLSearchParams(location.search),post=(n,b)=>fetch('/save?n='+n,{method:'POST',body:b});let SWW=0;try{st8.soir=!!Q.get('soir');for(const k of['res','lam','lu','est'])st8[k]=!!Q.get(k);for(const k of['fl','tab','glo'])st8[k]=Q.get(k)!=='0';go('Salle');size();lumiere();let tri=0;for(const q of ALL)tri+=q.geometry.attributes.position.count/3*(q.count||1);
  if(Q.get('bench')){const gl=R.getContext(),px=new Uint8Array(4),f1=()=>gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);AL=new Acc(A.W*.66|0,A.H*.66|0,true);const o=[];R.info.autoReset=false;for(const v of['Salle','Mur de fleurs','Salle','Comptoir','Salle','Plafond peint']){go(v);for(let i=0;i<4;i++)vif(AL);f1();R.info.reset();for(let i=0;i<4;i++)vif(AL);const tr=R.info.render.triangles/4|0;let b=1e9;for(let z=0;z<6;z++){const a=performance.now();for(let i=0;i<20;i++)vif(AL);f1();b=Math.min(b,(performance.now()-a)/20);await new Promise(r=>setTimeout(r,50))}o.push(v+' '+b.toFixed(2)+' ms, '+tr+' tri')}await post('log.txt',o.join('\n'));return}
@@ -588,13 +592,13 @@ if(SHOT)await(async()=>{const Q=new URLSearchParams(location.search),post=(n,b)=
   const H2=new Uint32Array([MA.length,MI.length]);await post(Q.get('cuire')+'.geo',new Blob([H2,new Float32Array(MA.flat()),new Uint32Array(MI),new Float32Array(PO)]));const C=new T.Color();await post(Q.get('cuire')+'.lum',LAMPS.filter(l=>!l.v).map(l=>{C.set(l.c);const p=l.P||l.p;return[...p,...l.d,C.r*l.I,C.g*l.I,C.b*l.I,l.a,l.r||.03,l.o||0].join(' ')}).join('\n'));await post('log.txt','FIN cuire '+MI.length+' '+MA.length);return}
  const L=Q.get('shot')==='all'?ORD:Q.get('shot').split('|');for(const n of L){go(n);if(Q.get('p')){cam.position.set(...JSON.parse(Q.get('p')));const t=new T.Vector3(...JSON.parse(Q.get('t')));cam.lookAt(t);if(Q.get('f')){cam.fov=+Q.get('f');cam.updateProjectionMatrix()}}for(const d of doors){d.lock=0}for(let i=0;i<40;i++)portes(.1);if(Q.get('live'))vif(A);else{A.reset();iB=0;const N=CYC*(+Q.get('c')||2);for(let i=0;i<N;i++){fin(A);if(i%6===5){R.getContext().finish();await new Promise(r=>setTimeout(r))}}A.show()}await new Promise(r=>R.domElement.toBlob(b=>post((Q.get('tag')||'')+ORD.indexOf(n)+'.jpg',b).then(r),'image/jpeg',.93))}
  await post('log.txt','FIN tri '+(tri|0)+' draws '+R.info.render.calls+' lampes '+LAMPS.length+' cyc '+CYC+' err '+R.getContext().getError())}catch(e){await post('log.txt','ERR '+e.stack)}})();
-else{size();addEventListener('resize',size);go('Salle');lumiere();fin(A);need=true;let t0=performance.now();
+else{size();addEventListener('resize',size);go('Salle');await effets();lumiere();fin(A);need=true;let t0=performance.now();
 R.setAnimationLoop(()=>{const t=performance.now(),dt=Math.min(.1,(t-t0)/1e3);t0=t;if(tourOn&&!overview)yaw+=dt*.06,face();pas(dt);if(overview){orb.autoRotate=tourOn;orb.update()}portes(dt);cam.updateMatrixWorld();const e=cam.matrixWorld.elements,l=lastM.elements;let mv=0;for(let i=0;i<16;i++)mv+=Math.abs(e[i]-l[i]);lastM.copy(cam.matrixWorld);
  if(need||mv>2e-4){if(!still)rythme(dt);else TV.length=0;still=0;vif(AL);need=false}
- else if(++still>(FAST?14:7)&&A.n<NMAX){if(still===(FAST?15:8)){A.reset();iB=0}const b=FAST?1:4;for(let k=0;k<b;k++)fin(A);if(!FAST||A.n>5)A.show()}
+ else if(++still>(FAST?14:7)&&A.n<NMAX){if(still===(FAST?15:8)){A.reset();iB=0}if(calme()>1)still--;else{const b=FAST?1:4;for(let k=0;k<b;k++)fin(A);if(!FAST||A.n>5)A.show();pace()}}
  labels()});
 window.__g={cam,S,m,st8,go,doors,get A(){return A},NMAX,info:R.info};
-setTimeout(()=>{const l=$('load'),end=()=>{l.classList.add('off');setTimeout(()=>l.remove(),800)};l.classList.add('ready');$('gt').textContent='Entrer';$('g1').onclick=end;$('g2').onclick=()=>{end();tour(true)}},300)}
+setTimeout(()=>{const l=$('load'),end=()=>{l.classList.add('off');setTimeout(()=>l.remove(),800)};l.classList.add('ready');$('gt').textContent='Entrer';$('g1').onclick=end;$('g2').onclick=()=>{end();tour(true)}},0)}
 
 </script>
 </body></html>
