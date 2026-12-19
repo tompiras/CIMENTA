@@ -37,19 +37,28 @@ function login(){
  screenArea.hidden=false
  authPage('Connexion',`<p>Accès réservé aux personnes invitées.</p><form id="emailForm">
  <label>Adresse e-mail<input name="email" type="email" autocomplete="email" placeholder="prenom@entreprise.fr" required></label>
- <button class="primary wide">Recevoir mon accès</button></form>
+ <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+ <button class="primary wide">Se connecter</button></form>
+ <button class="plain" id="link">Recevoir un lien par e-mail</button>
  <button class="wide" id="google" hidden disabled>Continuer avec Google</button>
  <small class="minor">Un code d’authentification sera demandé après la connexion.</small>
- <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Ouvrez Pointage depuis l’icône avant de vous connecter.</p></details>`)
+ <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, utilisez votre mot de passe puis le code de sécurité.</p></details>`)
  if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
  handle('emailForm',async form=>{
   const email=form.get('email').trim()
+  await unwrap(auth.signInWithPassword({email,password:form.get('password')}))
+  await enter()
+ })
+ handle('link',async()=>{
+  const input=el('emailForm').elements.email
+  if(!input.reportValidity())return
+  const email=input.value.trim()
   await unwrap(auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}}))
-  authPage('Vos e-mails',`<p>Si votre adresse est invitée, utilisez le code du message ici ou ouvrez le lien dans le navigateur qui a fait la demande.</p>
+  authPage('Vos e-mails',`<p>Si votre adresse est invitée, ouvrez le lien dans ce navigateur. Si le message contient un code, saisissez-le ici.</p>
    <form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form>
    <button id="back" class="plain">Changer d’adresse</button>`)
   handle('mailCode',async f=>{
-   await unwrap(auth.verifyOtp({email,token:f.get('otp').trim(),type:'email'}))
+   await unwrap(auth.verifyOtp({email,token:f.get('otp').trim(),type:'email'}));choosePassword=true
    await enter()
   })
   handle('back',login)
@@ -149,6 +158,19 @@ function adapter(me){
   }
  }
 }
+let choosePassword=false
+function passwordPage(){
+ authPage('Votre mot de passe',`<p>Utilisez-le pour vous connecter depuis l’icône Pointage de votre iPhone.</p>
+ <form id="newPassword"><label>Mot de passe personnel<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
+ <small>12 caractères minimum.</small><button class="primary wide">Enregistrer et continuer</button></form>
+ <button id="skip" class="plain">Continuer avec le lien par e-mail</button>`)
+ handle('newPassword',async f=>{
+  await unwrap(auth.updateUser({password:f.get('password')}))
+  choosePassword=false
+  await enter()
+ })
+ handle('skip',async()=>{choosePassword=false;await enter()})
+}
 async function enter(){
  const {session}=await unwrap(auth.getSession())
  if(!session)return login()
@@ -158,6 +180,7 @@ async function enter(){
  if(currentLevel!=='aal2')return secondFactor()
  const me=await unwrap(client.from('profils').select('*').eq('user_id',session.user.id).single())
  if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
+ if(choosePassword)return passwordPage()
  ui=startUI(adapter(me),me)
  const invalidate=()=>{clearTimeout(debounce);debounce=setTimeout(()=>ui?.refresh(),350)}
  channel=client.channel('pointage-'+me.user_id)
@@ -181,13 +204,26 @@ async function init(){
  const params=new URLSearchParams(location.search)
  const fragment=new URLSearchParams(location.hash.slice(1))
  if(location.search||location.hash)history.replaceState(null,'',location.pathname)
- if(fragment.has('access_token'))fail('Ce lien ne correspond pas au format sécurisé prévu. Demandez un lien à usage unique compatible.')
+ if(fragment.has('access_token')){
+  if(fragment.get('type')!=='invite'||!fragment.get('refresh_token'))fail('Utilisez le dernier lien envoyé depuis cet appareil.')
+  authPage('Activer mon accès',`<p>Confirmez votre adresse professionnelle pour accepter l’invitation.</p>
+   <form id="invitation"><label>Adresse invitée<input type="email" name="email" autocomplete="email" required></label><button class="primary wide">Accepter mon invitation</button></form>`)
+  handle('invitation',async f=>{
+   const access_token=fragment.get('access_token')
+   const {user}=await unwrap(auth.getUser(access_token))
+   if(!user?.email_confirmed_at||user.email.toLowerCase()!==f.get('email').trim().toLowerCase())fail('L’adresse ne correspond pas à cette invitation.')
+   await unwrap(auth.setSession({access_token,refresh_token:fragment.get('refresh_token')}))
+   choosePassword=true
+   await enter()
+  })
+  return
+ }
  if(params.has('error'))fail('Lien de connexion refusé ou expiré.')
- if(params.has('code'))await unwrap(auth.exchangeCodeForSession(params.get('code')))
+ if(params.has('code')){await unwrap(auth.exchangeCodeForSession(params.get('code')));choosePassword=true}
  else if(params.has('token_hash')&&['invite','email','magiclink'].includes(params.get('type'))){
   const token_hash=params.get('token_hash'),type=params.get('type')
   authPage('Accès personnel','<button class="primary wide" id="accept">Confirmer ma connexion</button>')
-  handle('accept',async()=>{await unwrap(auth.verifyOtp({token_hash,type}));await enter()});return
+  handle('accept',async()=>{await unwrap(auth.verifyOtp({token_hash,type}));choosePassword=true;await enter()});return
  }
  await enter()
 }
