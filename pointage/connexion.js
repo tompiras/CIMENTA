@@ -77,8 +77,7 @@ function login(){
  <button class="primary wide">Se connecter</button></form>
  <button class="plain" id="link">Recevoir un lien par e-mail</button>
  <button class="wide" id="google" hidden disabled>Continuer avec Google</button>
- <small class="minor">Un code d’authentification sera demandé après la connexion.</small>
- <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, utilisez votre mot de passe puis le code de sécurité.</p></details>`)
+ <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, connectez-vous par e-mail ou avec le compte Google correspondant à votre invitation.</p></details>`)
  if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
  handle('emailForm',async form=>{
   const email=form.get('email').trim()
@@ -212,8 +211,10 @@ async function enter(){
  if(!session)return login()
  el('account').innerHTML='<button class="plain" id="logout">Quitter</button>'
  el('logout').onclick=logout
- const {currentLevel}=await unwrap(auth.mfa.getAuthenticatorAssuranceLevel())
- if(currentLevel!=='aal2')return secondFactor()
+ if(session.user.email?.trim().toLowerCase()==='contact@cimenta.fr'){
+  const {currentLevel}=await unwrap(auth.mfa.getAuthenticatorAssuranceLevel())
+  if(currentLevel!=='aal2')return secondFactor()
+ }
  const me=await unwrap(client.from('profils').select('*').eq('user_id',session.user.id).single())
  if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
  if(choosePassword)return passwordPage()
