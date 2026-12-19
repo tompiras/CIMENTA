@@ -1,0 +1,198 @@
+'use strict'
+const endpoint='https://ajvoeinomhjsmwrebeqn.supabase.co'
+const publicKey='sb_publishable_X5_R9irbl-nX3s4vGTJ60g_Dek6HCIj'
+const callback=location.origin+location.pathname
+const client=supabase.createClient(endpoint,publicKey,{
+ db:{schema:'pointage'},auth:{storage:sessionStorage,storageKey:'pointage-session',flowType:'pkce',detectSessionInUrl:false},
+ global:{fetch:(input,opts)=>fetch(input,{...opts,cache:'no-store',referrerPolicy:'no-referrer'})}
+})
+const auth=client.auth
+const unwrap=async req=>{const {data,error}=await req;if(error)throw error;return data}
+let ui,channel,interval,debounce,live=false
+function quit(){
+ ui?.stop();ui=null;clearInterval(interval);clearTimeout(debounce)
+ if(channel)client.removeChannel(channel)
+ channel=null;live=false
+}
+async function logout(){
+ quit();try{await auth.signOut({scope:'local'})}finally{
+  for(const k of Object.keys(sessionStorage))if(k.startsWith('pointage-session'))sessionStorage.removeItem(k)
+  location.replace(callback)
+ }
+}
+function authPage(title,content){
+ screenArea.innerHTML=`<section class="login"><div class="eyebrow">Pointage terrain</div><h1>${title}</h1>${content}<p role="alert" id="authError"></p></section>`
+}
+function handle(id,fn){
+ const node=el(id)
+ node[node.tagName==='FORM'?'onsubmit':'onclick']=async e=>{
+  e.preventDefault();const button=node.querySelector('button')||node
+  button.disabled=true;el('authError').textContent=''
+  try{await fn(new FormData(node.tagName==='FORM'?node:undefined))}
+  catch(e){if(el('authError'))el('authError').textContent=e.friendly||'Connexion impossible. Vérifiez votre accès et le code utilisé.'}
+  finally{button.disabled=false}
+ }
+}
+function login(){
+ screenArea.hidden=false
+ authPage('Connexion',`<p>Accès réservé aux personnes invitées.</p><form id="emailForm">
+ <label>Adresse e-mail<input name="email" type="email" autocomplete="email" placeholder="prenom@entreprise.fr" required></label>
+ <button class="primary wide">Recevoir mon accès</button></form>
+ <button class="wide" id="google" hidden disabled>Continuer avec Google</button>
+ <small class="minor">Un code d’authentification sera demandé après la connexion.</small>
+ <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Ouvrez Pointage depuis l’icône avant de vous connecter.</p></details>`)
+ if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
+ handle('emailForm',async form=>{
+  const email=form.get('email').trim()
+  await unwrap(auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}}))
+  authPage('Vos e-mails',`<p>Si votre adresse est invitée, utilisez le code du message ici ou ouvrez le lien dans le navigateur qui a fait la demande.</p>
+   <form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form>
+   <button id="back" class="plain">Changer d’adresse</button>`)
+  handle('mailCode',async f=>{
+   await unwrap(auth.verifyOtp({email,token:f.get('otp').trim(),type:'email'}))
+   await enter()
+  })
+  handle('back',login)
+ })
+ const google=el('google')
+ fetch(endpoint+'/auth/v1/settings',{headers:{apikey:publicKey},cache:'no-store'}).then(r=>r.json()).then(cfg=>{
+  if(cfg.external?.google){google.hidden=false;google.disabled=false;google.textContent='Continuer avec Google'}
+ }).catch(()=>{})
+ handle('google',()=>unwrap(auth.signInWithOAuth({provider:'google',options:{redirectTo:callback}})))
+}
+async function secondFactor(){
+ const factors=await unwrap(auth.mfa.listFactors())
+ const verified=factors.totp.filter(x=>x.status==='verified')
+ let factor=verified[0]
+ if(!factor){
+  authPage('Configurer le code','<p>Associez votre application d’authentification pour sécuriser votre accès.</p><button id="setup" class="wide primary">Afficher mon QR code</button>')
+  handle('setup',async()=>{
+   factor=await unwrap(auth.mfa.enroll({factorType:'totp',friendlyName:'Pointage '+Date.now(),issuer:'CIMENTA CONSTRUCTION'}))
+   codeForm(factor.totp.qr_code)
+  })
+ }else codeForm()
+ function codeForm(qr){
+  authPage('Code de sécurité',`${qr?'<p>Scannez ce QR code avec votre application d’authentification.</p><img id="qr" alt="Configuration du second facteur">':''}
+   <form id="codeForm"><label>Code à six chiffres<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label><button class="primary wide">Vérifier</button></form>`)
+  if(qr)el('qr').src=qr
+  handle('codeForm',async f=>{
+   await unwrap(auth.mfa.challengeAndVerify({factorId:factor.id,code:f.get('code')}))
+   await enter()
+  })
+ }
+}
+const tables={profils:'user_id',chantiers:'id',societes:'id',habilitations:'id',tarifs:'habilitation_id,unite',planning:'id',declarations:'id',validations:'declaration_id',recap_lignes:'declaration_id',factures:'id',chantier_societes:'chantier_id,societe_id'}
+async function readAll(name){
+ const rows=[]
+ for(;;){
+  let q=client.from(name).select('*',{count:'exact'})
+  for(const field of tables[name].split(','))q=q.order(field)
+  const {data,error,count}=await q.range(rows.length,rows.length+499)
+  if(error)throw error
+  rows.push(...data)
+  if(rows.length===count)return rows
+  if(!data.length||count===null||rows.length>count)fail('Lecture incomplète. Actualisez.')
+ }
+}
+function adapter(me){
+ return {
+  exit:logout,status:()=>live?'Synchronisation active':'Actualisation périodique',
+  async load(){
+   const data={}
+   await Promise.all(Object.keys(tables).filter(t=>t!=='chantier_societes'||me.role==='admin').map(async t=>{data[t]=await readAll(t)}))
+   return data
+  },
+  async document(path){
+   const file=await unwrap(client.storage.from('pointage-documents').download(path))
+   saveFile(file,path.split('/').pop())
+  },
+  async write(op,v){
+   if(op==='mission'){
+    if(me.role!=='admin')fail('Accès réservé à la direction.')
+    const id=crypto.randomUUID(),documents=[],store=client.storage.from('pointage-documents')
+    try{
+     for(const [i,file] of v.files.entries()){
+      const path=id+'/'+(i+1)+'-'+file.name.normalize('NFD').replace(/[^a-zA-Z0-9._-]/g,'_').replace(/\.{2,}/g,'_').slice(-110)
+      await unwrap(store.upload(path,file,{upsert:false,cacheControl:'0'}))
+      documents.push(path)
+     }
+    }catch{
+     if(documents.length)await store.remove(documents)
+     fail('Envoi des pièces impossible. Aucun brouillon créé.')
+    }
+    const result=await client.from('planning').insert({...v.values,id,documents}).select('id').single()
+    if(result.error){
+     if(result.status>=400&&result.status<500&&documents.length)await store.remove(documents)
+     fail('Création non confirmée. Actualisez le planning avant de recommencer.')
+    }
+    return result.data
+   }
+   if(op==='declarer'||op==='retirer'){
+    let q=client.from('declarations')
+    if(v.id)q=(op==='retirer'?q.delete():q.update(v.values)).eq('id',v.id).eq('version',v.version)
+    else q=q.insert(v.values)
+    return unwrap(q.select('id').single())
+   }
+   if(op==='revoquer')return unwrap(client.from('habilitations').update({actif:false,revoque_le:new Date().toISOString(),revoque_par:me.user_id}).eq('id',v.id).eq('actif',true).select('id').single())
+   if(op==='autoriser'){
+    const table=()=>client.from('habilitations')
+    const {id}=await unwrap(table().insert({...v.values,actif:false}).select('id').single())
+    try{
+     await unwrap(client.from('tarifs').insert(v.rates.map(t=>({...t,habilitation_id:id}))))
+     return await unwrap(table().update({actif:true}).eq('id',id).is('revoque_le',null).select('id').single())
+    }catch{fail('Activation non confirmée. Actualisez et contrôlez l’affectation avant de recommencer.')}
+   }
+   if(!['planning_marquer','planning_publier','rapprocher','valider','retourner','corriger_ligne'].includes(op))fail('Action inconnue.')
+   const result=await unwrap(client.rpc(op,v))
+   if(op==='planning_publier'&&result!==v.p_ids.length)fail('Planning modifié. Actualisez avant de continuer.')
+   return result
+  }
+ }
+}
+async function enter(){
+ const {session}=await unwrap(auth.getSession())
+ if(!session)return login()
+ el('account').innerHTML='<button class="plain" id="logout">Quitter</button>'
+ el('logout').onclick=logout
+ const {currentLevel}=await unwrap(auth.mfa.getAuthenticatorAssuranceLevel())
+ if(currentLevel!=='aal2')return secondFactor()
+ const me=await unwrap(client.from('profils').select('*').eq('user_id',session.user.id).single())
+ if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
+ ui=startUI(adapter(me),me)
+ const invalidate=()=>{clearTimeout(debounce);debounce=setTimeout(()=>ui?.refresh(),350)}
+ channel=client.channel('pointage-'+me.user_id)
+ for(const table of ['planning','declarations','validations'])channel.on('postgres_changes',{event:'*',schema:'pointage',table},invalidate)
+ channel.subscribe(status=>{live=status==='SUBSCRIBED';if(el('live'))el('live').textContent=live?'Synchronisation active':'Actualisation périodique';if(live)invalidate()})
+ interval=setInterval(()=>{if(!document.hidden)ui?.refresh()},60000)
+}
+document.addEventListener('visibilitychange',()=>{
+ if(ui){screenArea.hidden=true;if(document.hidden)modal.close();else ui.refresh(true).finally(()=>{screenArea.hidden=document.hidden})}
+})
+auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){quit();login()}})
+function networkState(){
+ el('network').hidden=navigator.onLine
+ if(navigator.onLine&&ui&&!document.hidden)ui.refresh(true)
+}
+window.addEventListener('online',networkState)
+window.addEventListener('offline',networkState)
+networkState()
+async function init(){
+ if(location.protocol==='file:')fail('Ouvrez cette application depuis le serveur local.')
+ const params=new URLSearchParams(location.search)
+ const fragment=new URLSearchParams(location.hash.slice(1))
+ if(location.search||location.hash)history.replaceState(null,'',location.pathname)
+ if(fragment.has('access_token'))fail('Ce lien ne correspond pas au format sécurisé prévu. Demandez un lien à usage unique compatible.')
+ if(params.has('error'))fail('Lien de connexion refusé ou expiré.')
+ if(params.has('code'))await unwrap(auth.exchangeCodeForSession(params.get('code')))
+ else if(params.has('token_hash')&&['invite','email','magiclink'].includes(params.get('type'))){
+  const token_hash=params.get('token_hash'),type=params.get('type')
+  authPage('Accès personnel','<button class="primary wide" id="accept">Confirmer ma connexion</button>')
+  handle('accept',async()=>{await unwrap(auth.verifyOtp({token_hash,type}));await enter()});return
+ }
+ await enter()
+}
+init().catch(e=>{authPage('Accès indisponible','<p id="reason"></p><button id="restart">Recommencer</button>');el('reason').textContent=e.friendly||'Vérifiez votre invitation ou demandez un nouveau lien.';handle('restart',logout)})
+
+if('serviceWorker' in navigator && location.protocol==='https:' && location.pathname.startsWith('/pointage/')){
+ navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(()=>{})
+}

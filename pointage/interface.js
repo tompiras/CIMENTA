@@ -1,0 +1,428 @@
+'use strict'
+const el=id=>document.getElementById(id), modal=el('modal'), screenArea=el('screen')
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'})
+const shift=(day,n)=>new Date(Date.parse(day+'T12:00Z')+86400000*n).toISOString().slice(0,10)
+const dateLabel=(d,options={weekday:'long',day:'numeric',month:'long'})=>new Date(d+'T12:00Z').toLocaleDateString('fr-FR',{...options,timeZone:'UTC'})
+const clock=t=>t?.slice(0,5)||'', mins=t=>Number(t.slice(0,2))*60+Number(t.slice(3,5))
+const net=x=>mins(x.fin)-mins(x.debut)-Number(x.pause_min)
+const duration=m=>Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')
+const euros=n=>Number(n).toLocaleString('fr-FR',{style:'currency',currency:'EUR'})
+const sum=(list,fn)=>list.reduce((v,r)=>v+fn(r),0)
+const units={heure:'Heure',jour:'Journée',demi:'Demi-journée',quart:'Quart de journée',mission:'Mission'}
+const group=(items,key)=>{const map=new Map();for(const x of items){const k=key(x);if(!map.has(k))map.set(k,[]);map.get(k).push(x)}return [...map.values()]}
+const valid=(h,d)=>h.actif&&!h.revoque_le&&h.du<=d&&(!h.au||d<=h.au)
+const csvCell=v=>{let s=String(v??'');return '"'+(/^[\s]*[=+@-]/.test(s)?"'":'')+s.replaceAll('"','""')+'"'}
+function saveFile(blob,name){
+ const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+function exportRows(list,name){
+ const rows=[['Prestataire','Société','Chantier','Rapprochement','Date','Début','Fin','Pause (min)','Minutes nettes','Unité','Tarif HT','Montant HT']]
+ for(const r of list)rows.push([name,r.societe_nom,r.chantier_code+' '+r.chantier_libelle,r.rapprochee?'Déjà rapproché':'Non rapproché',r.jour,clock(r.debut),clock(r.fin),r.pause_min,r.minutes_nettes,units[r.unite],...[r.tarif_ht,r.montant_ht].map(x=>Number(x).toFixed(2).replace('.',','))])
+ saveFile(new Blob(['\ufeff'+rows.map(a=>a.map(csvCell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),('Relevé '+list[0].mois.slice(0,7)+' '+name+' '+list[0].societe_nom+'.csv').replace(/[\\/:]/g,' '))
+}
+function message(e){
+ return e.friendly||({'23P01':'Ce créneau recoupe une autre intervention.',40001:'Cette ligne a changé. Actualisez avant de continuer.',42501:'Accès refusé. Vérifiez votre habilitation.',23514:'Vérifiez la période, le tarif et la durée.',23505:'Cette référence existe déjà.',P0002:'Élément indisponible.',PGRST116:'La ligne a changé. Actualisez la page.'})[e.code]||'Opération impossible. Vérifiez votre connexion et actualisez avant de réessayer.'
+}
+const fail=friendly=>{throw {friendly}}
+let noticeTimer
+function notice(text){clearTimeout(noticeTimer);el('notice').textContent=text;if(text)noticeTimer=setTimeout(()=>el('notice').textContent='',5000)}
+function icon(name){
+ const paths={
+ calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2',
+ clock:'M12 3a9 9 0 1 0 .01 0M12 7v5l3 2',
+ file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4',
+ users:'M8 4a3.5 3.5 0 1 0 .01 0M2 20v-2a6 5 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m1 3q5 0 5 6',
+ check:'M4 13l5 5L20 6',pin:'M12 22S4.5 14.5 4.5 10a7.5 7.5 0 0 1 15 0c0 4.5-7.5 12-7.5 12M12 7a3 3 0 1 0 .01 0',
+ arrow:'M4 12h16m-7-7 7 7-7 7',more:'M6 12h.2M12 12h.2M18 12h.2',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',
+ magic:'M10 3q.7 9 8 10-7.3.8-8 9Q9 14 2 13q7-1 8-10M19 2v6m-3-3h6',
+ add:'M5 12h14M12 5v14',down:'M6 9l6 6 6-6',close:'M6 6l12 12M18 6 6 18'
+ }
+ return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='more'?3.2:1.65}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
+}
+function dialogForm(title,body,ok,submit){
+ el('issue').textContent=''
+ el('panel').innerHTML=`<div class="row"><h2>${esc(title)}</h2><button class="plain" id="cancel" aria-label="Fermer">${icon("close")}</button></div><form id="action">${body}<button class="primary wide">${esc(ok)}</button></form>`
+ modal.showModal();el('cancel').onclick=()=>modal.close()
+ el('action').onsubmit=async e=>{
+  e.preventDefault();const f=e.currentTarget,btn=f.querySelector('button.primary');btn.disabled=true
+  try{await submit(Object.fromEntries(new FormData(f)));modal.close()}catch(err){el('issue').textContent=message(err)}finally{btn.disabled=false}
+ }
+}
+modal.onclose=()=>{if(!modal.open)el('panel').replaceChildren()}
+function startUI(api,me){
+ let d,view=0,day=today(),month=day.slice(0,7),chef='',actions=[],serial=0,stopped=false,pending=false
+ const admin=me.role==='admin',tabs=admin?['Planning','Validation','Relevés','Accès']:['Planning','Mes heures','Relevés']
+ const control=(label,fn,cls,content)=>`<button aria-label="${esc(label)}" class="${cls}" data-n="${actions.push(fn)-1}">${content}</button>`
+ const btn=(title,fn,cls='')=>`<button class="${cls}" data-n="${actions.push(fn)-1}">${esc(title)}</button>`
+ const opts=(pairs,val)=>pairs.map(([v,t])=>`<option value="${esc(v)}" ${v===val?'selected':''}>${esc(t)}</option>`).join('')
+ const person=id=>{let p=d.profils.find(x=>x.user_id===id);return p?[p.prenom,p.nom].join(' ').trim()||p.email:'Intervenant'}
+ const site=h=>d.chantiers.find(c=>c.id===h?.chantier_id)
+ const company=h=>d.societes.find(c=>c.id===h?.societe_id)?.nom||'Société indisponible'
+ const access=x=>d.habilitations.find(h=>h.id===x.habilitation_id)
+ const title=h=>site(h)?.libelle||'Affectation terminée'
+ const state=x=>d.validations.find(v=>v.declaration_id===x.id)
+ const matches=x=>!chef||x.chef_id===chef
+ const available=(h,date)=>valid(h,date)&&site(h)?.actif
+ const stat=(l,v)=>`<div><small>${l}</small><div class="big">${esc(v)}</div></div>`
+ const empty=t=>`<p class="empty">${t}</p>`
+ async function refresh(force=false){
+  if(stopped)return
+  const i=++serial
+  try{
+   const next=await api.load()
+   if(stopped||i!==serial)return
+   if(!next.profils.some(p=>p.user_id===me.user_id&&p.actif&&p.role===me.role)){api.exit();return}
+   if(modal.open&&!force){
+    if(JSON.stringify([d.habilitations,d.profils,d.chantiers,d.tarifs,d.planning])===JSON.stringify([next.habilitations,next.profils,next.chantiers,next.tarifs,next.planning])){pending=true;return}
+    modal.close();notice('Accès ou planning modifié. Vérifiez les nouvelles données.')
+   }
+   pending=false;d=next;render()
+  }catch(e){if(i===serial&&!stopped){
+    pending=false;modal.close();screenArea.innerHTML='<button id="retry">Actualiser</button>'
+    el('retry').onclick=()=>refresh(true);notice(message(e));d=null
+   }}
+ }
+ modal.addEventListener('close',()=>{if(pending&&!stopped)refresh()})
+ async function change(op,data){
+  const res=await api.write(op,data)
+  await refresh(true)
+  if(d&&op!=='planning_marquer')notice(res?.statut==='bloquee'?'Rapprochement bloqué · '+res.motif:op==='rapprocher'?'Facture rapprochée. Aucun paiement effectué.':'Enregistré.')
+ }
+ function reason(label,op,args){
+  dialogForm(label,'<label>Motif<textarea name="motif" maxlength="500" required></textarea></label>','Confirmer',v=>{
+   if(!v.motif.trim())fail('Indiquez le motif.')
+   return change(op,{...args,[op==='planning_marquer'?'p_note':'p_motif']:v.motif.trim()})
+  })
+ }
+ function assist(){
+  const sample=(d.planning.find(x=>x.jour===day&&x.etat==='publie')||{})
+  const example=(site(access(sample))?.libelle||d.chantiers[0]?.libelle||'Mon chantier')+' de 8 h à midi, 20 min de pause'
+  dialogForm('Saisie assistée',`<p class="hint">Écrivez ou dictez avec le micro du clavier. Indiquez un seul chantier et un créneau.</p><label>Votre journée<textarea autofocus required name="speech" rows="4" maxlength="400" placeholder="${esc(example)}"></textarea></label><small>Analyse locale · Rien ne sera transmis avant votre confirmation.</small>`,'Préparer le pointage',v=>{
+   const proposal=interpret(v.speech,d.chantiers,day)
+   if(!proposal.site){
+    const planned=d.planning.filter(x=>x.jour===proposal.date&&x.arrivee&&x.fin_prevue&&x.etat==='publie'&&clock(x.arrivee)===proposal.debut&&clock(x.fin_prevue)===proposal.fin)
+    if(planned.length===1&&/^((de|a|hier|aujourd hui|arrivee?|debut|j ai commence) )*[0-9]/.test(normal(v.speech))){
+     proposal.suggest=site(access(planned[0]))?.id
+    }
+   }
+   if(proposal.date>today())fail('Choisissez une journée passée ou aujourd’hui.')
+   if(!d.habilitations.some(h=>available(h,proposal.date)))fail('Aucune habilitation ouverte ce jour.')
+   setTimeout(()=>declare(null,null,proposal),0)
+  })
+ }
+ function declare(old,plan,proposal){
+  const date=proposal?.date||old?.jour||plan?.jour||(day<=today()?day:today()),initial=old?.habilitation_id||plan?.habilitation_id
+  dialogForm(old?'Modifier mes heures':proposal?'Vérifier la saisie':'Mes heures',`<details id="assignment" open><summary id="assignment-title">Chantier et société</summary>
+   <label>Jour<input id="jour" name="jour" type="date" value="${date}" max="${today()}" required></label>
+   <label>Chantier<select id="chantier" required></select></label><label>Société à facturer<select id="payer" name="habilitation_id" required></select></label>
+   <label>Unité convenue<select id="unit" name="unite" required></select></label></details>
+   <div class="grid times"><label>Arrivée<input type="time" name="debut" value="${clock(proposal?.debut||old?.debut||plan?.arrivee)}" required></label><label>Départ<input type="time" name="fin" value="${clock(proposal?.fin||old?.fin||plan?.fin_prevue)}" required></label></div>
+   <div class="row pauses"><label for="pause">Pause (min)</label><div>${[0,15,30,60].map(n=>'<button type="button" data-pause="'+n+'">'+n+'</button>').join('')}<input id="pause" inputmode="numeric" type="number" min="0" name="pause_min" required value="${proposal?.pause_min||old?.pause_min||0}"></div></div>
+   <details class="note" ${old?.note?'open':''}><summary>Ajouter une note</summary><textarea maxlength="500" name="note" aria-label="Note">${esc(old?.note)}</textarea></details>
+   <div class="row duration"><span>Temps travaillé</span><strong id="hours"></strong></div>`,'Soumettre les heures',async v=>{
+    v.pause_min=Number(v.pause_min)
+    if(!v.habilitation_id||!v.unite||!Number.isFinite(net(v))||net(v)<=0||v.jour>today())fail('Vérifiez les heures, la pause et le chantier.')
+    if(d.declarations.some(x=>x.id!==old?.id&&x.jour===v.jour&&v.debut<clock(x.fin)&&clock(x.debut)<v.fin))fail('Ce créneau recoupe une intervention, même si la société est différente.')
+    const linked=d.planning.filter(x=>x.jour===v.jour&&x.habilitation_id===v.habilitation_id&&x.etat==='publie'&&x.arrivee&&x.fin_prevue&&v.debut>=clock(x.arrivee)&&v.fin<=clock(x.fin_prevue))
+    v.planning_id=v.jour===date&&initial===v.habilitation_id?(plan?.id||old?.planning_id||null):linked.length===1?linked[0].id:null
+    await change('declarer',{values:v,id:old?.id,version:old?.version})
+    selected='';month=v.jour.slice(0,7);day=v.jour;view=1;render();notice(duration(net(v))+' envoyées pour validation')
+   })
+  const eligible=()=>d.habilitations.filter(h=>h.chef_id===me.user_id&&available(h,el('jour').value))
+  const unitsList=()=>{const allowed=d.tarifs.filter(t=>t.habilitation_id===el('payer').value);el('unit').innerHTML=(allowed.length>1?'<option value="">Choisir l’unité</option>':'')+opts(allowed.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']),old?.unite)||'<option value="">Aucun tarif convenu</option>'}
+  const pay=()=>{let hs=eligible().filter(x=>x.chantier_id===el('chantier').value)
+   el('payer').innerHTML=(hs.length>1?'<option value="">Choisir la société</option>':'')+opts(hs.map(h=>[h.id,company(h)]),initial);unitsList()}
+  const sites=()=>{const hs=eligible();const picked=proposal?.site||hs.find(h=>h.id===initial)?.chantier_id
+   el('chantier').innerHTML=(hs.length?'<option value="">Choisir le chantier</option>':'<option value="">Aucun chantier autorisé</option>')+opts(group(hs,x=>x.chantier_id).map(([h])=>[h.chantier_id,title(h)]),picked);pay()}
+  el('jour').onchange=sites;el('chantier').onchange=pay;el('payer').onchange=unitsList;sites()
+  const f=el('action'),assignment=el('assignment')
+  function caption(){
+   const h=d.habilitations.find(x=>x.id===el('payer').value)
+   el('assignment-title').innerHTML=h?`<span><b>${esc(title(h))}</b><small>${esc(company(h))}</small><small>${el('jour').value?dateLabel(el('jour').value):'Jour à préciser'} · ${esc(el('unit').selectedOptions[0]?.textContent)}</small></span>${icon('down')}`:'Choisir le chantier et la société'
+   if(!h||!el('unit').value)assignment.open=true
+  }
+  caption()
+  if(el('unit').value&&el('payer').value)assignment.open=false
+  if(proposal?.suggest){
+    const suggestion=eligible().find(h=>h.chantier_id===proposal.suggest)
+    if(suggestion){
+     const b=document.createElement('button');b.type='button';b.className='wide'
+     b.textContent='Selon le planning · '+title(suggestion)
+     b.onclick=()=>{el('chantier').value=proposal.suggest;pay();caption();b.remove()}
+     el('chantier').parentElement.after(b)
+    }
+  }
+  f.onchange=caption
+  f.addEventListener('invalid',e=>{if(assignment.contains(e.target))assignment.open=true},true)
+  f.oninput=()=>{
+   const n=net(Object.fromEntries(new FormData(f)))
+   el('hours').textContent=n>0?duration(n):'À préciser'
+   for(const b of f.querySelectorAll('[data-pause]'))b.classList.toggle('on',b.dataset.pause===el('pause').value)
+  }
+  f.querySelectorAll('[data-pause]').forEach(b=>b.onclick=()=>{el('pause').value=b.dataset.pause;f.oninput()})
+  f.oninput()
+
+ }
+ function locationOf(x){
+  const found=/^Adresse : ([^\n]+)\n/.exec(x.taches)
+  return {address:found?.[1]||site(access(x))?.adresse||'',task:x.taches.slice(found?.[0].length||0)}
+ }
+ function createMission(){
+  const people=d.profils.filter(p=>p.role==='chef'&&p.actif)
+  dialogForm('Nouvelle mission',`
+   <label>Mission<textarea rows="2" required name="task" maxlength="3500" placeholder="Ex. Réceptionner les menuiseries"></textarea></label><label>Étapes · une par ligne<textarea name="steps" rows="2" placeholder="Vérifier les quantités&#10;Signer le BL"></textarea></label>
+   <div class="grid times"><label>Jour<input type="date" name="date" value="${day}" required></label><label>Attribuer à<select name="who" required><option value="">Choisir</option>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef|| (people.length===1?people[0].user_id:''))}</select></label></div>
+   <label>Chantier · société à facturer<select name="access" required></select></label>
+   <label>Adresse du rendez-vous<input name="address" maxlength="350" autocomplete="off" placeholder="Rue, code postal, ville" required></label>
+   <div class="grid times"><label>Début<input type="time" name="start" value="08:00" required></label><label>Fin<input type="time" name="end" value="12:00" required></label></div>
+   <label class="attachments">＋ Bon de livraison ou photos<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" name="files"></label>
+   <small>5 fichiers maximum · 10 Mo chacun</small>`,'Créer le brouillon',async v=>{
+    const h=d.habilitations.find(a=>a.id===v.access&&a.chef_id===v.who&&available(a,v.date))
+    if(!h)fail('Vérifiez les droits dans Accès.')
+    if(!v.task.trim()||!v.address.trim())fail('Précisez la mission et le lieu.')
+    if(v.end<=v.start)fail('La fin doit suivre le début.')
+    if(d.planning.some(x=>x.chef_id===v.who&&x.jour===v.date&&x.etat!=='retire'&&x.arrivee&&x.fin_prevue&&clock(x.arrivee)<v.end&&clock(x.fin_prevue)>v.start))fail('Cette personne a déjà une mission sur ce créneau.')
+    const files=[...f.files.files]
+    if(files.length>5||files.some(b=>!b.size||b.size>10485760||!/[.](pdf|jpe?g|png|heic|webp)$/i.test(b.name)||!['application/pdf','image/jpeg','image/png','image/heic','image/webp'].includes(b.type)))fail('Choisissez jusqu’à 5 PDF ou photos de 10 Mo maximum chacun.')
+    const tasks=[v.task.trim(),v.steps.trim()].filter(Boolean).join('\n')
+    if(tasks.length>3500||tasks.split('\n').length>41)fail('Limite de 40 étapes et 3 500 caractères.')
+    const values={chef_id:v.who,habilitation_id:h.id,jour:v.date,arrivee:v.start,fin_prevue:v.end,taches:'Adresse : '+v.address.trim()+'\n'+tasks,etat:'brouillon'}
+    await api.write('mission',{values,files})
+    selected='';day=v.date;chef=v.who;view=0;await refresh(true)
+    if(d)notice('Brouillon créé. Publiez pour le rendre visible.')
+  })
+  const f=el('action').elements
+  function address(){f.address.value=site(d.habilitations.find(h=>h.id===f.access.value))?.adresse||''}
+  function choices(){
+   const hs=d.habilitations.filter(h=>h.chef_id===f.who.value&&available(h,f.date.value))
+   f.access.innerHTML=(hs.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':hs.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(hs.map(h=>[h.id,title(h)+' · '+company(h)]))
+   address()
+  }
+  f.access.onchange=address;f.who.onchange=f.date.onchange=choices;choices()
+ }
+ let selected='',saving=false
+ const large=matchMedia('(min-width: 960px)')
+ function progress(x){
+  const {address,task}=locationOf(x)
+  const lines=task.split(/\r?\n/).map(t=>t.trim()).filter(Boolean)
+  const steps=lines.length>1?lines.slice(1):lines.length?lines:['Effectuer la mission']
+  const raw=x.note_chef||'',match=/^\[Étapes ([01]+)\]\n/.exec(raw)
+  const done=steps.map((_,i)=>x.statut==='fait'||match?.[1][i]==='1')
+  const count=done.filter(Boolean).length
+  const label=x.etat==='brouillon'?'Brouillon':x.statut==='fait'?'Terminée':x.statut==='signale'?'Signalée':count?'En cours':'Prévue'
+  return {address,name:lines[0]||title(access(x)),steps,done,count,label,note:raw.slice(match?.[0].length||0)}
+ }
+ const slot=x=>(clock(x.arrivee)||'Horaire libre')+(x.fin_prevue?' – '+clock(x.fin_prevue):'')
+ function openMission(x){
+  day=x.jour;selected=x.id;render();window.scrollTo(0,0)
+ }
+ function missionCard(x){
+  const p=progress(x)
+  return control('Ouvrir '+p.name,()=>openMission(x),'visit',`
+   <span class="row"><span class="slot">${icon('clock')}${slot(x)}</span><span class="badge">${p.label}</span></span>
+   <strong>${esc(p.name)}</strong><span class="row"><small>${esc(title(access(x)))}${admin?' · '+esc(person(x.chef_id)):''}</small>${icon('right')}</span>
+   <progress aria-label="Avancement de la mission" class="track" max="100" value="${100*p.count/p.steps.length}"></progress>
+   <small>${p.count} / ${p.steps.length} étapes${x.documents?.length?' · '+x.documents.length+' pièce(s)':''}</small>`)
+ }
+ function detail(x){
+  const h=access(x),{address,name,steps,done,count,label,note}=progress(x)
+  const docs=Array.isArray(x.documents)?x.documents.filter(p=>typeof p==='string'&&p.startsWith(x.id+'/')&&!p.includes('..')):[]
+  const entries=d.declarations.filter(r=>r.planning_id===x.id)
+  const active=!admin&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
+  async function save(status,bits=done,text=note){
+   if(saving)fail('Enregistrement en cours.')
+   const value='[Étapes '+bits.map(Number).join('')+']\n'+text
+   if(value.length>500)fail('Note trop longue. Raccourcissez-la pour conserver le suivi.')
+   saving=true
+   try{await change('planning_marquer',{p_id:x.id,p_statut:status,p_note:value})}finally{saving=false}
+  }
+  function feedback(issue){
+   dialogForm(issue?'Signaler un problème':'Note de suivi',`<label>Message pour la direction<textarea name="text" rows="4" maxlength="${Math.max(1,488-steps.length)}" ${issue?'required':''}>${esc(note)}</textarea></label>`,issue?'Signaler':'Enregistrer',v=>{
+    if((issue||alert)&&!v.text.trim())fail('Précisez le problème.')
+    return save(issue?'signale':x.statut,done,v.text.trim())
+   })
+  }
+  const related=d.planning.filter(y=>y.id!==x.id&&y.etat==='publie'&&y.jour>=x.jour&&access(y)?.chantier_id===h?.chantier_id&&h&&(admin||y.chef_id===me.user_id)).sort((a,b)=>(a.jour+a.arrivee).localeCompare(b.jour+b.arrivee)).slice(0,3)
+  const jump=()=>{month=x.jour.slice(0,7);chef=admin?x.chef_id:'';view=1;selected='';render();window.scrollTo(0,0)}
+  return `<section class="focus">
+   <div class="row">${control('Retour au planning',()=>{selected='';render()},'plain return',icon('left')+' Planning')}<span class="badge">${label}</span></div>
+   <div class="focuscols"><div><div class="scenic cover"><span class="overline">${esc(title(h))}</span><h1>${esc(name)}</h1>
+   <div class="slot">${icon('calendar')}${dateLabel(x.jour,{day:'numeric',month:'short'})} · ${slot(x)}</div></div>
+   ${address?`<a class="route" target="_blank" rel="noreferrer" href="https://maps.apple.com/?daddr=${encodeURIComponent(address)}">${icon('pin')}<span>${esc(address)}<small>Ouvrir dans Plans</small></span>${icon('arrow')}</a>`:''}
+   <div class="paper"><div class="row"><h2>À faire</h2><small>${count} / ${steps.length}</small></div>
+   <progress aria-label="Avancement de la mission" class="track" max="100" value="${100*count/steps.length}"></progress>
+   ${steps.map((s,i)=>{
+    const line='<span class="box">'+(done[i]?icon('check'):'')+'</span><span>'+esc(s)+'</span>'
+    const cls='step'+(done[i]?' checked':'')
+    return active&&!finished?control((done[i]?'Décocher ':'Cocher ')+s,()=>save(x.statut,done.map((v,j)=>j===i?!v:v)),cls,line):'<div class="'+cls+'">'+line+'</div>'
+   }).join('')}
+   ${active?(alert?btn('Problème résolu',()=>save('prevu'),'wide'):finished?btn('Rouvrir la mission',()=>save('prevu'),'wide'):count===steps.length?btn('Terminer la mission',()=>save('fait'),'primary wide'):''):''}</div></div>
+   <div>
+   ${docs.length?`<div class="paper"><h2>Documents</h2>${docs.map(p=>control('Ouvrir '+p.split('/').pop(),()=>api.document(p),'doc',icon('file')+esc(p.split('/').pop().replace(/^\d+-/,'')))).join('')}</div>`:''}
+   <div class="paper"><h2>${alert?'Problème signalé':'Suivi terrain'}</h2><small>${esc(person(x.chef_id))} · ${esc(company(h))}</small>
+   ${note?'<p>'+esc(note)+'</p>':''}
+   ${active?'<div class="tools">'+btn(note?'Modifier la note':'Ajouter une note',()=>feedback(false))+(alert||finished?'':btn('Signaler',()=>feedback(true)))+'</div>':''}</div>
+   <div class="paper"><h2>Pointage</h2>
+   ${entries.map(e=>`<p>${clock(e.debut)} – ${clock(e.fin)} · ${duration(net(e))} · ${state(e)?.etat==='valide'?'Validé':state(e)?.etat==='retour'?'À corriger':'À valider'}</p>`).join('')||'<small>Aucune heure déclarée</small>'}
+   ${entries.length?btn('Voir les heures',jump,'wide'):active?btn('Pointer mes heures',()=>declare(null,x),'point primary wide'):''}</div>
+   ${related.length?`<div class="paper"><h2>Sur ce chantier</h2>${related.map(y=>control('Ouvrir '+progress(y).name,()=>{if(admin)chef='';openMission(y)},'incident',esc(progress(y).name)+'<small>'+dateLabel(y.jour,{day:'numeric',month:'short'})+' · '+slot(y)+' · '+progress(y).label+'</small>')).join('')}</div>`:''}
+   </div></div></section>`
+ }
+ function dashboard(week,start,drafts,publish,go){
+  const m=day.slice(0,7),rows=d.recap_lignes.filter(r=>matches(r)&&r.mois===m+'-01')
+  const pendingRows=d.declarations.filter(x=>matches(x)&&x.jour.startsWith(m)&&!state(x))
+  const people=d.profils.filter(p=>p.role==='chef'&&(!chef||p.user_id===chef)&&(p.actif||week.some(x=>x.chef_id===p.user_id)))
+  const dates=Array.from({length:7},(_,i)=>shift(start,i)),alerts=week.filter(x=>x.statut==='signale')
+  const jump=n=>()=>{month=m;view=n;render()}
+  const total=a=>euros(sum(a,r=>Math.round(Number(r.montant_ht)*100))/100)
+  const metric=(t,v,fn)=>control(t,fn,'metric','<small>'+t+icon('arrow')+'</small><strong>'+esc(v)+'</strong>')
+  const monthLabel=dateLabel(day,{month:'long'})
+  return `<div class="desk">
+   <div class="row"><h1>Pilotage</h1><div class="tools">${drafts.length?btn('Publier la semaine · '+drafts.length,publish):''}${control('Nouvelle mission',createMission,'primary create',icon('add')+' Mission')}</div></div>
+   <div class="metrics">${metric('À valider · '+monthLabel,pendingRows.length,jump(1))}${metric('Temps validé · '+monthLabel,duration(sum(rows,r=>r.minutes_nettes)),jump(2))}${metric('Coût validé HT · '+monthLabel,total(rows),jump(2))}${metric('Non rapproché HT · '+monthLabel,total(rows.filter(x=>!x.rapprochee)),jump(2))}</div>
+   <div class="row"><h2>Planning de l’équipe</h2><div class="tools">${btn('Aujourd’hui',()=>{day=today();render()})}${control('Semaine précédente',go(-7),'',icon('left'))}${dateLabel(start,{day:'numeric',month:'short'})} – ${dateLabel(dates[6],{day:'numeric',month:'short',year:'numeric'})}${control('Semaine suivante',go(7),'',icon('right'))}</div></div>
+   <div class="roster"><small>Intervenant</small>${dates.map(a=>btn(dateLabel(a,{weekday:'short',day:'numeric'}),()=>{day=a;render()},a===day?'chosen':'')).join('')}
+   ${people.map(p=>'<b>'+esc(person(p.user_id))+'</b>'+dates.map(a=>{
+    const list=week.filter(x=>x.chef_id===p.user_id&&x.jour===a)
+    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat,`<small>${clock(x.arrivee)||'Libre'} · ${progress(x).label}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();createMission()},'vacant',icon('add')))+'</div>'
+   }).join('')).join('')}</div>
+   <div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
+   <section class="paper"><h2>Coûts par chantier · ${monthLabel}</h2>${group(rows,r=>r.chantier_code+':'+r.societe_id).map(a=>control('Voir le relevé',jump(2),'cost','<span>'+esc(a[0].chantier_libelle)+'<small>'+esc(a[0].societe_nom)+'</small></span>'+duration(sum(a,r=>r.minutes_nettes))+'<b>'+total(a)+' HT</b>')).join('')||'<small>Aucun coût validé</small>'}</section></div></div>`
+ }
+ function planning(){
+  const start=shift(day,-((new Date(day+'T12:00Z').getUTCDay()+6)%7)),end=shift(start,6)
+  const week=d.planning.filter(x=>matches(x)&&x.jour>=start&&x.jour<=end&&x.etat!=='retire'&&(admin||x.etat==='publie')).sort((a,b)=>(a.jour+a.arrivee).localeCompare(b.jour+b.arrivee))
+  const drafts=week.filter(x=>x.etat==='brouillon')
+  const go=n=>()=>{day=shift(day,n);render()}
+  function publish(){
+   if(drafts.some(x=>{const h=access(x);return !h||!available(h,x.jour)||h.chef_id!==x.chef_id}))fail('Une mission ne correspond plus aux accès du chef. Vérifiez le planning.')
+   dialogForm('Publier la semaine',drafts.map(x=>`<div class="card">${esc(person(x.chef_id))} · ${dateLabel(x.jour)}<p>${esc(title(access(x)))} · ${esc(company(access(x)))}</p>${clock(x.arrivee)} à ${clock(x.fin_prevue)}<p>${esc(x.taches)}</p></div>`).join(''),'Approuver et publier '+drafts.length+(drafts.length===1?' mission':' missions'),()=>change('planning_publier',{p_ids:drafts.map(x=>x.id),p_versions:drafts.map(x=>x.version)}))
+  }
+  if(selected){
+   const item=week.find(x=>x.id===selected)
+   if(item)return detail(item)
+   selected=''
+  }
+  if(admin&&large.matches)return dashboard(week,start,drafts,publish,go)
+  const missions=week.filter(x=>x.jour===day)
+  const scheduled=sum(missions,x=>x.fin_prevue&&x.arrivee?Math.max(0,mins(x.fin_prevue)-mins(x.arrivee)):0)
+  const isToday=day===today(),heading=isToday?'Aujourd’hui':dateLabel(day,{day:'numeric',month:'long'})
+  
+  const dayBtns=Array.from({length:7},(_,i)=>{
+   const a=shift(start,i),active=day===a
+   return control(dateLabel(a),()=>{day=a;render()},[active?'on':'',a===today()?'today':'',week.some(x=>x.jour===a)?'busy':''].join(' '),`<span>${dateLabel(a,{weekday:'short'}).slice(0,3)}</span>${Number(a.slice(-2))}`)
+  }).join('')
+  return `<div class="layout"><div class="overview"><div class="scenic">
+    <div class="row"><span class="overline">${dateLabel(day,{weekday:'long',day:'numeric',month:'long'})}</span>
+    <div class="arrows">${control('Semaine précédente',go(-7),'circle',icon('left'))}${control('Semaine suivante',go(7),'circle',icon('right'))}</div></div>
+    <h1>${admin?'Planning':heading}</h1>
+    <div class="summary">${missions.length} mission${missions.length>1?'s':''}${scheduled?' <i></i> '+duration(scheduled)+' prévues':''}</div>
+    <div class="week">${dayBtns}</div></div>
+    ${!isToday?btn('Revenir à aujourd’hui',()=>{day=today();render()},'plain backtoday'):''}
+    ${admin&&drafts.length?btn('Vérifier et publier · '+drafts.length,publish,'primary wide'):''}
+   </div><div class="agenda"><div class="sectionline"><h2>${admin?'Missions du jour':'Mes missions'}</h2><small>${dateLabel(day,{day:'numeric',month:'short'})}</small></div>
+   ${missions.map(missionCard).join('')||empty(admin?'Aucune mission ce jour.':'Aucune mission publiée pour cette journée.')}
+   ${!admin&&day<=today()?`<div class="quick">${control('Saisie assistée',assist,'assist',icon('magic')+'<span>Saisie assistée</span>'+icon('arrow'))}${control('Ajouter des heures',()=>declare(),'manual',icon('add')+' Manuel')}</div>`:''}</div></div>`
+ }
+ function hours(){
+  const rows=d.declarations.filter(x=>matches(x)&&x.jour.startsWith(month)).sort((a,b)=>Number(!!state(a))-Number(!!state(b))||b.jour.localeCompare(a.jour))
+  return `<section class="stats">${stat('À valider',rows.filter(r=>!state(r)).length)}${stat('À corriger',rows.filter(r=>state(r)?.etat==='retour').length)}${stat('Temps déclaré',duration(sum(rows,net)))}</section>`+
+   (admin?'':btn('Déclarer des heures',()=>declare(),'primary wide'))+(rows.map(x=>{
+    const v=state(x),h=access(x),ok=v?.etat==='valide',args={p_declaration:x.id,p_version:x.version},rate=d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite)
+    let tools=''
+    if(admin&&!v)tools=btn('Valider',()=>dialogForm('Valider les heures',`<p>${esc(person(x.chef_id))} · ${dateLabel(x.jour)}</p>${esc(title(h))} · ${esc(company(h))}<p>${duration(net(x))} · ${units[x.unite]} · ${rate?euros(rate.montant_ht):'Tarif absent'}</p>`,'Confirmer',()=>change('valider',args)),'primary')+btn('Renvoyer',()=>reason('Demander une correction','retourner',args))
+    if(admin&&ok&&!d.recap_lignes.some(r=>r.declaration_id===x.id&&r.rapprochee))tools=btn('Rouvrir avec motif',()=>reason('Rouvrir la ligne','corriger_ligne',{p_declaration:x.id}),'plain')
+    if(!admin&&!ok&&h&&available(h,x.jour))tools=btn('Modifier',()=>declare(x))+btn('Retirer',()=>dialogForm('Retirer cette ligne ?',dateLabel(x.jour)+' · '+duration(net(x)),'Retirer',()=>change('retirer',{id:x.id,version:x.version})),'plain')
+    return `<article><div class="row"><small>${dateLabel(x.jour)} · ${esc(person(x.chef_id))}</small><span class="badge">${ok?'Validé':v?'À corriger':'En attente'}</span></div>
+     <h2>${esc(v?.chantier_libelle||title(h))}</h2><small>${esc(v?.societe_nom||company(h))}</small>
+     <p>${clock(x.debut)} à ${clock(x.fin)} · Pause ${x.pause_min} min · ${duration(net(x))}</p>
+     <p>${units[x.unite]} · ${ok?euros(v.montant_ht)+' HT validés':rate?euros(rate.montant_ht)+' HT par unité':'Tarif indisponible'}</p>
+     <p>${esc(x.note)}</p>${v?.motif?'<p class="detail">'+esc(v.motif)+'</p>':''}<div class="tools">${tools}</div></article>`
+   }).join('')||empty('Aucune heure déclarée sur cette période.'))
+ }
+ function reports(){
+  const rows=d.recap_lignes.filter(r=>matches(r)&&r.mois===month+'-01').sort((a,b)=>a.jour.localeCompare(b.jour))
+  const total=a=>euros(sum(a,r=>Math.round(Number(r.montant_ht)*100))/100)
+  const wait=d.declarations.filter(x=>matches(x)&&x.jour.startsWith(month)&&state(x)?.etat!=='valide')
+  return `<section class="stats">${stat('Temps validé',duration(sum(rows,r=>r.minutes_nettes)))}${stat('Validé HT',total(rows))}${stat('Non rapproché HT',total(rows.filter(x=>!x.rapprochee)))}</section>
+  ${wait.length?'<p class="detail">'+(wait.length===1?'Une ligne exclue':'%d lignes exclues'.replace('%d',wait.length))+' en attente de validation.</p>':''}`+
+  (group(rows,r=>r.chef_id+':'+r.societe_id).map(list=>{
+   const r=list[0],name=person(r.chef_id),open=list.filter(x=>!x.rapprochee),locked=open.length!==list.length,blocked=wait.some(x=>x.chef_id===r.chef_id&&access(x)?.societe_id===r.societe_id)
+   const invoices=d.factures.filter(f=>f.chef_id===r.chef_id&&f.societe_id===r.societe_id&&f.mois===r.mois)
+   function match(){
+    dialogForm('Rapprocher une facture',`<p>${esc(name)} · ${esc(r.societe_nom)} · ${month}</p><p>Validé · ${total(open)} HT</p>
+     <label>Référence de facture<input name="p_numero" required maxlength="100"></label><label>Montant facturé HT (€)<input name="p_ht" type="number" step=".01" min=".01" required></label><small>Aucun paiement ne sera déclenché.</small>`,'Vérifier et rapprocher',v=>change('rapprocher',{p_chef:r.chef_id,p_societe:r.societe_id,p_mois:r.mois,p_numero:v.p_numero.trim(),p_ht:Number(v.p_ht)}))
+   }
+   return `<article><small>${esc(name)}</small><div class="row"><h2>${esc(r.societe_nom)}</h2><h2>${total(list)} HT</h2></div>
+    ${group(list,x=>x.chantier_code).map(sub=>`<details><summary>${esc(sub[0].chantier_code)} · ${esc(sub[0].chantier_libelle)} · ${duration(sum(sub,x=>x.minutes_nettes))} · ${total(sub)}</summary>
+     ${sub.map(x=>`<p>${dateLabel(x.jour)} · ${clock(x.debut)} à ${clock(x.fin)} · ${units[x.unite]} · ${euros(x.montant_ht)} · ${x.rapprochee?'Rapproché':'Non rapproché'}</p>`).join('')}</details>`).join('')}
+    ${invoices.map(f=>`<p class="detail">${esc(f.numero)} · ${euros(f.montant_ht)} HT · ${f.statut==='rapprochee'?'Rapprochée':esc(f.motif)}</p>`).join('')}
+    ${locked&&open.length?'<p>Ligne tardive à traiter séparément.</p>':''}
+    <div class="tools">${btn('Relevé CSV',()=>exportRows(list,name))}
+    ${admin&&!locked&&!blocked?btn('Rapprocher',match,'primary'):''}</div></article>`
+  }).join('')||empty('Aucune ligne validée ce mois.'))
+ }
+ function rights(){
+  const active=d.habilitations.filter(h=>matches(h)&&h.actif&&!h.revoque_le)
+  function grant(){
+   const people=d.profils.filter(p=>p.actif&&p.role==='chef')
+   const pairs=d.chantier_societes.filter(h=>site(h)?.actif)
+   dialogForm('Autoriser un chantier',`<label>Chef<select name="chef_id" required>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef)}</select></label>
+    <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]))}</select></label>
+    <div class="grid"><label>Du<input name="du" type="date" value="${today()}" required></label><label>Au (facultatif)<input name="au" type="date"></label></div>
+    <small>Renseignez uniquement les tarifs convenus en euros HT.</small>
+    ${Object.entries(units).map(([k,l])=>`<label>${l}<input name="${k}" type="number" min=".01" step=".01"></label>`).join('')}`,'Activer l’accès',v=>{
+     const rates=Object.keys(units).filter(k=>v[k]).map(unite=>({unite,montant_ht:Number(v[unite])}))
+     if(!rates.length||v.au&&v.au<v.du)fail('Vérifiez les dates et renseignez au moins un tarif.')
+     const {chantier_id,societe_id}=pairs[v.pair]
+     if(d.habilitations.some(h=>h.actif&&!h.revoque_le&&h.chef_id===v.chef_id&&h.chantier_id===chantier_id&&h.societe_id===societe_id&&(!v.au||h.du<=v.au)&&(!h.au||v.du<=h.au)))fail('Une autorisation existe déjà sur cette période.')
+     return change('autoriser',{values:{chef_id:v.chef_id,chantier_id,societe_id,du:v.du,au:v.au||null},rates})
+    })
+  }
+  return `<p>Les invitations sont suspendues pendant les essais.</p>${btn('Autoriser un chantier',grant,'primary wide')}`+
+   (active.map(h=>`<article><small>${esc(person(h.chef_id))}</small><h2>${esc(title(h))}</h2>${esc(company(h))}<p>Du ${h.du} ${h.au?'au '+h.au:''}</p>
+   <small>${d.tarifs.filter(t=>t.habilitation_id===h.id).map(t=>units[t.unite]+' · '+euros(t.montant_ht)).join(' / ')||'Tarif manquant'}</small>
+   ${btn('Retirer l’accès',()=>dialogForm('Retirer cet accès ?',esc(person(h.chef_id))+' · '+esc(title(h))+' · '+esc(company(h)),'Confirmer le retrait',()=>change('revoquer',{id:h.id})),'plain')}</article>`).join('')||empty('Aucune habilitation.'))
+ }
+ function render(){
+  const previous=screenArea.dataset.view;actions=[];document.body.classList.toggle('office',admin)
+  const initials=((me.prenom||'').slice(0,1)+(me.nom||'').slice(0,1)).toUpperCase()
+  el('account').innerHTML=control(api.demo?'Changer de rôle':'Quitter',api.exit,'profile',`<span class="avatar">${esc(initials)}</span><span>${api.demo?(admin?'Admin':esc(me.prenom)):esc(me.prenom)}</span>${icon(api.demo?'down':'arrow')}`)
+  const icons=['calendar',admin?'check':'clock','file','users']
+  screenArea.dataset.view=selected||view
+  screenArea.innerHTML=`<nav class="${admin?'direction':'terrain'}" aria-label="Navigation principale">${tabs.map((t,i)=>(admin&&i===2?control("Créer une mission",createMission,"newMission",icon("add")+"<span>Mission</span>"):"")+control(t,()=>{selected='';view=i;notice('');render();window.scrollTo(0,0)},i===view?'on':'',icon(icons[i])+'<span>'+t+'</span>')).join('')}</nav>
+  ${view?'<h1>'+tabs[view]+'</h1>':''}
+  <div class="tools filters">${admin?'<select id="chef" aria-label="Chef"><option value="">Tous les chefs</option>'+opts(d.profils.filter(p=>p.role==='chef').map(p=>[p.user_id,person(p.user_id)]),chef)+'</select>':''}
+  ${view===1||view===2?'<input id="month" aria-label="Mois" type="month" value="'+month+'">':''}</div>
+  ${[planning,hours,reports,rights][view]()}
+  <div class="row card"><small id="live">${api.demo?'Démo · Données fictives':api.status()}</small>${btn('Actualiser',()=>refresh(true),'plain')}</div>`
+  if(previous!==String(selected||view)){
+   screenArea.classList.remove('enter');void screenArea.offsetWidth;screenArea.classList.add('enter')
+  }
+  const swipe=screenArea.querySelector('.layout')
+  if(swipe){
+   let start
+   swipe.ontouchstart=e=>{start=e.touches[0]}
+   swipe.ontouchend=e=>{
+    const end=e.changedTouches[0]
+    if(start&&Math.abs(start.clientY-end.clientY)<40&&Math.abs(start.clientX-end.clientX)>65){
+     const dir=start.clientX>end.clientX?1:-1
+     day=shift(day,dir);render()
+     if(!matchMedia('(prefers-reduced-motion: reduce)').matches)screenArea.querySelector('.agenda').animate([{transform:'translateX('+dir*48+'px)',opacity:.35},{transform:'none',opacity:1}],{duration:225,easing:'ease-out'})
+    }
+   }
+  }
+  if(el('chef'))el('chef').onchange=e=>{chef=e.target.value;selected='';render()}
+  if(el('month'))el('month').onchange=e=>{month=e.target.value||month;render()}
+  for(const b of document.querySelectorAll('[data-n]')){
+   const run=actions[b.dataset.n]
+   b.onclick=async()=>{b.disabled=true;notice('');try{await run()}catch(e){notice(message(e))}finally{b.disabled=false}}
+  }
+ }
+ const resized=()=>{if(d&&!modal.open)render()}
+ large.addEventListener('change',resized)
+ refresh()
+ return {refresh,stop(){large.removeEventListener('change',resized);document.body.classList.remove('office');stopped=true;serial++;d=null;modal.close();screenArea.replaceChildren();el('account').replaceChildren()}}
+}
