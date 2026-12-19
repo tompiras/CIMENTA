@@ -2,8 +2,44 @@
 const endpoint='https://ajvoeinomhjsmwrebeqn.supabase.co'
 const publicKey='sb_publishable_X5_R9irbl-nX3s4vGTJ60g_Dek6HCIj'
 const callback=location.origin+location.pathname
+// Seule la preuve PKCE temporaire peut passer entre onglets. La session reste dans l’onglet.
+const proofKey=k=>k.startsWith('pointage-session-')&&k.endsWith('-code-verifier')
+const tabStorage={
+ getItem(k){
+  if(!proofKey(k))return sessionStorage.getItem(k)
+  try{
+   const item=JSON.parse(localStorage.getItem(k))
+   if(item?.until>Date.now())return item.value
+   localStorage.removeItem(k)
+  }catch{}
+  return sessionStorage.getItem(k)
+ },
+ setItem(k,value){
+  if(proofKey(k)){
+   try{
+    localStorage.setItem(k,JSON.stringify({value,until:Date.now()+3600000}))
+    sessionStorage.removeItem(k)
+    return
+   }catch{}
+  }
+  sessionStorage.setItem(k,value)
+ },
+ removeItem(k){
+  if(proofKey(k))try{localStorage.removeItem(k)}catch{}
+  sessionStorage.removeItem(k)
+ }
+}
+function clearProofs(all=false){
+ try{
+  for(const key of Object.keys(localStorage).filter(proofKey)){
+   if(all)tabStorage.removeItem(key)
+   else tabStorage.getItem(key)
+  }
+ }catch{}
+}
+clearProofs()
 const client=supabase.createClient(endpoint,publicKey,{
- db:{schema:'pointage'},auth:{storage:sessionStorage,storageKey:'pointage-session',flowType:'pkce',detectSessionInUrl:false},
+ db:{schema:'pointage'},auth:{storage:tabStorage,storageKey:'pointage-session',flowType:'pkce',detectSessionInUrl:false},
  global:{fetch:(input,opts)=>fetch(input,{...opts,cache:'no-store',referrerPolicy:'no-referrer'})}
 })
 const auth=client.auth
@@ -15,7 +51,7 @@ function quit(){
  channel=null;live=false
 }
 async function logout(){
- quit();try{await auth.signOut({scope:'local'})}finally{
+ quit();clearProofs(true);try{await auth.signOut({scope:'local'})}finally{
   for(const k of Object.keys(sessionStorage))if(k.startsWith('pointage-session'))sessionStorage.removeItem(k)
   location.replace(callback)
  }
@@ -29,7 +65,7 @@ function handle(id,fn){
   e.preventDefault();const button=node.querySelector('button')||node
   button.disabled=true;el('authError').textContent=''
   try{await fn(new FormData(node.tagName==='FORM'?node:undefined))}
-  catch(e){if(el('authError'))el('authError').textContent=e.friendly||'Connexion impossible. Vérifiez votre accès et le code utilisé.'}
+  catch(e){if(el('authError'))el('authError').textContent=e.friendly||(e.status===429?'Trop de demandes. Réessayez plus tard, sans redemander plusieurs liens.':e.code==='invalid_credentials'?'Adresse ou mot de passe incorrect. Vous pouvez demander un lien par e-mail.':'Connexion impossible. Vérifiez votre accès et le code utilisé.')}
   finally{button.disabled=false}
  }
 }
@@ -54,8 +90,8 @@ function login(){
   if(!input.reportValidity())return
   const email=input.value.trim()
   await unwrap(auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}}))
-  authPage('Vos e-mails',`<p>Si votre adresse est invitée, ouvrez le lien dans ce navigateur. Si le message contient un code, saisissez-le ici.</p>
-   <form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form>
+  authPage('Vos e-mails',`<p>Ouvrez uniquement le dernier lien reçu dans ce même navigateur. Si votre messagerie ouvre son propre navigateur, copiez le lien et collez-le dans cet onglet.</p>
+   <details><summary>J’ai reçu un code par e-mail</summary><form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form></details>
    <button id="back" class="plain">Changer d’adresse</button>`)
   handle('mailCode',async f=>{
    await unwrap(auth.verifyOtp({email,token:f.get('otp').trim(),type:'email'}));choosePassword=true
@@ -67,7 +103,7 @@ function login(){
  fetch(endpoint+'/auth/v1/settings',{headers:{apikey:publicKey},cache:'no-store'}).then(r=>r.json()).then(cfg=>{
   if(cfg.external?.google){google.hidden=false;google.disabled=false;google.textContent='Continuer avec Google'}
  }).catch(()=>{})
- handle('google',()=>unwrap(auth.signInWithOAuth({provider:'google',options:{redirectTo:callback}})))
+ handle('google',()=>unwrap(auth.signInWithOAuth({provider:'google',options:{redirectTo:callback,queryParams:{prompt:'select_account'}}})))
 }
 async function secondFactor(){
  const factors=await unwrap(auth.mfa.listFactors())
@@ -218,8 +254,12 @@ async function init(){
   })
   return
  }
- if(params.has('error'))fail('Lien de connexion refusé ou expiré.')
- if(params.has('code')){await unwrap(auth.exchangeCodeForSession(params.get('code')));choosePassword=true}
+ if(params.has('error')||fragment.has('error'))fail('Connexion refusée ou lien expiré. Recommencez avec votre adresse invitée et utilisez uniquement le dernier lien reçu.')
+ if(params.has('code')){
+  const {data,error}=await auth.exchangeCodeForSession(params.get('code'))
+  if(error)fail('Connexion interrompue. Recommencez dans Safari ou Chrome et ouvrez le dernier lien dans le même navigateur sur cet appareil.')
+  choosePassword=!data.session?.provider_token
+ }
  else if(params.has('token_hash')&&['invite','email','magiclink'].includes(params.get('type'))){
   const token_hash=params.get('token_hash'),type=params.get('type')
   authPage('Accès personnel','<button class="primary wide" id="accept">Confirmer ma connexion</button>')
