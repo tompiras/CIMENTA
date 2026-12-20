@@ -468,3 +468,5 @@ html:has(#screen nav){overscroll-behavior-y:contain}
 .publishBar .plain{width:auto;flex-shrink:0}
 @media(min-width:960px){dialog:has(.publishBar){width:min(660px,94vw);padding:26px 30px;border-radius:13px}dialog:has(.publishBar) :is(input,textarea,select,button){border-radius:8px}}
 @media(max-width:450px){.publishBar button.wide{font-size:12px;padding:8px}}
+.office .personName{font:inherit;letter-spacing:inherit;padding:5px 0;min-height:36px;border:0;background:transparent;text-align:left;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#aaa}
+.office .personName:hover{color:#444;text-decoration-color:currentColor}

@@ -89,8 +89,12 @@ function login(){
   const input=el('emailForm').elements.email
   if(!input.reportValidity())return
   const email=input.value.trim()
+  if(email.toLowerCase()!=='contact@cimenta.fr'&&!direction){
+   authPage('Mot de passe oublié ?',`<p>Demandez à votre responsable CIMENTA de vous envoyer un lien de réinitialisation. Ouvrez le dernier e-mail reçu pour choisir votre nouveau mot de passe.</p><p>Vous pouvez aussi vous connecter avec Google en utilisant votre adresse invitée.</p><button id="back" class="primary wide">Retour à la connexion</button>`)
+   handle('back',login);return
+  }
   const {error}=await auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}})
-  if(error?.code==='email_address_not_authorized')fail('Envoi du lien indisponible pour cette adresse. Utilisez Google avec la même adresse ou contactez la direction.')
+  if(error?.code==='email_address_not_authorized')fail('Envoi du lien indisponible pour cette adresse. Utilisez Google avec la même adresse ou demandez un lien personnel à votre administrateur.')
   if(error)throw error
   authPage('Consultez vos e-mails',`<p>Pour choisir votre mot de passe, ouvrez uniquement le dernier lien reçu dans ce même navigateur. Si votre messagerie ouvre son propre navigateur, copiez le lien et collez-le dans cet onglet.</p>
    <details><summary>J’ai reçu un code par e-mail</summary><form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form></details>
@@ -147,6 +151,27 @@ async function readAll(name){
 }
 function adapter(me){
  return {
+  async recoveryFactor(){
+   if(me.role!=='admin')fail('Accès réservé à la direction.')
+   const level=await unwrap(auth.mfa.getAuthenticatorAssuranceLevel())
+   if(level.currentLevel==='aal2')return null
+   const factors=await unwrap(auth.mfa.listFactors())
+   return factors.totp.find(x=>x.status==='verified')||{setup:true}
+  },
+  async setupRecovery(){
+   return unwrap(auth.mfa.enroll({factorType:'totp',friendlyName:'Pointage '+Date.now(),issuer:'CIMENTA CONSTRUCTION'}))
+  },
+  async resetAccess(id,factor,code){
+   if(factor){
+    const {error}=await auth.mfa.challengeAndVerify({factorId:factor.id,code})
+    if(error)fail('Code non validé. Vérifiez Google Authenticator.')
+   }
+   if(me.role!=='admin')fail('Accès réservé à la direction.')
+   const {data,error}=await client.functions.invoke('recuperation-terrain',{body:{id}})
+   if(error?.context?.status===409)fail('Ce compte n’a pas encore confirmé son adresse. Utilisez son invitation initiale.')
+   if(error?.context?.status===429)fail('Un lien vient déjà d’être demandé. Patientez avant de recommencer.')
+   if(error||data?.sent!==true)fail('Envoi non confirmé. Le mot de passe reste inchangé.')
+  },
   async notify(id,version,etat){
    const {session}=await unwrap(auth.getSession())
    const r=await fetch('/api/avis-mission',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({id,version,etat}),redirect:'error',signal:AbortSignal.timeout(12000)})
@@ -335,6 +360,16 @@ async function init(){
  const params=new URLSearchParams(location.search)
  const fragment=new URLSearchParams(location.hash.slice(1))
  if(location.search||location.hash)history.replaceState(null,'',location.pathname)
+ if(fragment.has('reinitialisation')){
+  const token_hash=fragment.get('reinitialisation')
+  authPage('Récupérer mon accès','<p>Continuez uniquement si vous avez demandé ce lien à votre administrateur.</p><button id="recover" class="primary wide">Choisir mon nouveau mot de passe</button>')
+  handle('recover',async()=>{
+   const {error}=await auth.verifyOtp({token_hash,type:'recovery'})
+   if(error)fail('Lien expiré ou déjà utilisé. Demandez un nouveau lien à la direction.')
+   choosePassword=true;await enter()
+  })
+  return
+ }
  if(fragment.has('activation')){
   const token_hash=fragment.get('activation')
   authPage('Bienvenue', '<p>Activez votre accès personnel à Pointage.</p><button id="activate" class="primary wide">Choisir mon mot de passe</button>')

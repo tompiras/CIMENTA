@@ -600,6 +600,25 @@ function startUI(api,me){
   ;(f.mode.onchange=()=>{el('gridInfo').hidden=f.mode.value!=='jour';el('otherMode').hidden=f.mode.value==='jour';el('otherRate').textContent=f.mode.value==='heure'?'Forfait HT (€)':'Tarif horaire HT (€)';f.other.value=''})()
   if(el('preset'))el('preset').onchange=e=>{const m=presets[e.target.value];if(!m){f.rate.value='';return}if(m){el('dailyHint').textContent=(d.grille||[]).find(g=>Number(g.prix)===Number(m.valeur))?.info||'';f.mode.value=m.type;f.mode.onchange();f.rate.value=m.valeur}}
  }
+ async function recoverAccess(p){
+  if(!admin||!p.actif||p.role!=='chef')return
+  const factor=api.demo?null:await api.recoveryFactor()
+  if(factor?.setup){
+   dialogForm('Google Authenticator','<p>Associez votre téléphone pour autoriser les réinitialisations.</p>','Afficher mon QR code',async()=>{
+    const enrolled=await api.setupRecovery()
+    return ()=>show(enrolled,enrolled.totp.qr_code)
+   })
+  }else show(factor)
+  function show(factor,qr){
+  const check=factor?'<label>Google Authenticator<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" autocomplete="one-time-code" required></label>':''
+  dialogForm(person(p.user_id),`<p>${esc(p.email)}</p><p>Un lien personnel sera envoyé à cette adresse. L’intervenant choisira son nouveau mot de passe.</p>${qr?'<p>Scannez ce QR code dans Google Authenticator.</p><img id="qrRecovery" style="width:190px;max-width:100%" alt="Association Google Authenticator">':''}${check}`,'Envoyer le lien de réinitialisation',async f=>{
+   if(api.demo){notice('Simulation · Aucun e-mail envoyé.');return}
+   await api.resetAccess(p.user_id,factor,f.code)
+   notice('Envoi accepté pour '+p.email+'.')
+  })
+  if(qr)el("qrRecovery").src=qr
+  }
+ }
  function removeAccess(p){
   dialogForm('Supprimer l’accès ?',`<p>${esc(person(p.user_id))} · ${esc(p.email)}</p><p>L’accès et les affectations seront fermés. L’historique des missions, heures et frais restera disponible. Pour une pause temporaire, utilisez Suspendre.</p>`,'Supprimer l’accès',()=>change('supprimer',{id:p.user_id}))
  }
@@ -615,7 +634,7 @@ function startUI(api,me){
   if(sub==='CIMENTA OS')return head+osPage()
   if(sub==='Modèles')return head+`<div class="row"><h2>Bibliothèque</h2>${btn('＋ Modèle',()=>templateDialog(),'primary')}</div><div class="catalog">${[['tache','Tâches'],['adresse','Adresses'],['heure','À l’heure'],['mission','Forfaits']].map(([k,l])=>`<div class="paper"><div class="row"><h3>${l}</h3>${control('Ajouter · '+l,()=>templateDialog(k),'plain',icon('add'))}</div>${models(k).map(m=>`<div class="row assign"><div>${esc(m.libelle)}<small>${esc(units[k]?euros(m.valeur)+' HT':m.valeur)}</small></div>${btn('Retirer',()=>dialogForm('Retirer le modèle ?',esc(m.libelle),'Retirer',()=>change('oublier',{id:m.id})),'plain')}</div>`).join('')||'<small>Aucun modèle enregistré</small>'}</div>`).join('')}</div>`
   if(sub==='Chantiers')return head+validated()+`<div class="row"><h2>Chantiers · ${d.chantiers.length}</h2>${btn('＋ Chantier',()=>addSite(),'primary')}</div><div class="catalog">${d.chantiers.map(c=>`<div class="paper"><small>${esc(c.code)}</small><h3>${esc(c.libelle)}</h3><p>${esc(c.adresse)}</p>${d.chantier_societes.filter(h=>h.chantier_id===c.id).map(h=>'<small>'+esc(company(h))+'</small>').join('')}${c.valide?'<small>Validé</small>':btn('Valider le chantier',()=>dialogForm('Chantier signé ?',esc(c.libelle),'Confirmer',()=>change('valideSite',{id:c.id})))}${btn('Ajouter un payeur',()=>addSite(c),'plain')}</div>`).join('')}</div>`
-  return head+`<div class="row"><h2>Intervenants · ${peopleList().length}</h2>${btn('＋ Créer un accès',invite,'primary')}</div>${peopleList().map(p=>`<section class="paper"><div class="row"><div><h3>${esc(person(p.user_id))} · ${p.actif?'Actif':'Suspendu'}</h3><small>${esc(p.email)}</small></div><div class="tools">${p.actif?btn('＋ Affecter',()=>grant(p.user_id)):''}${btn(p.actif?'Suspendre':'Réactiver',()=>account(p),'plain')}${btn('Supprimer l’accès',()=>removeAccess(p),'plain removeAccess')}</div></div>${active.filter(h=>h.chef_id===p.user_id).map(line).join('')||'<small>Aucun chantier attribué</small>'}</section>`).join('')||empty('Créez un accès pour attribuer le premier chantier.') }`
+  return head+`<div class="row"><h2>Intervenants · ${peopleList().length}</h2>${btn('＋ Créer un accès',invite,'primary')}</div>${peopleList().map(p=>`<section class="paper"><div class="row"><div><h3>${p.actif?btn(person(p.user_id),()=>recoverAccess(p),'personName'):esc(person(p.user_id))} · ${p.actif?'Actif':'Suspendu'}</h3><small>${esc(p.email)}</small></div><div class="tools">${p.actif?btn('＋ Affecter',()=>grant(p.user_id)):''}${btn(p.actif?'Suspendre':'Réactiver',()=>account(p),'plain')}${btn('Supprimer l’accès',()=>removeAccess(p),'plain removeAccess')}</div></div>${active.filter(h=>h.chef_id===p.user_id).map(line).join('')||'<small>Aucun chantier attribué</small>'}</section>`).join('')||empty('Créez un accès pour attribuer le premier chantier.') }`
  }
  function accountPanel(){
   if(api.demo)return api.exit()
