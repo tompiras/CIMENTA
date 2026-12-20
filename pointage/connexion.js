@@ -77,7 +77,7 @@ function login(){
  <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
  <button class="primary wide">Se connecter</button></form>
  <button class="plain" id="link">Mot de passe oublié ?</button>
- <small>Première connexion ? Utilisez ce lien pour choisir votre mot de passe.</small><div id="googleSign"></div>
+ <small>Utilisez l’adresse invitée, y compris avec Google.</small><div id="googleSign"></div>
  <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, connectez-vous par e-mail ou avec le compte Google correspondant à votre invitation.</p></details>`)
  if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
  handle('emailForm',async form=>{
@@ -89,7 +89,9 @@ function login(){
   const input=el('emailForm').elements.email
   if(!input.reportValidity())return
   const email=input.value.trim()
-  await unwrap(auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}}))
+  const {error}=await auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}})
+  if(error?.code==='email_address_not_authorized')fail('Envoi du lien indisponible pour cette adresse. Utilisez Google avec la même adresse ou contactez la direction.')
+  if(error)throw error
   authPage('Consultez vos e-mails',`<p>Pour choisir votre mot de passe, ouvrez uniquement le dernier lien reçu dans ce même navigateur. Si votre messagerie ouvre son propre navigateur, copiez le lien et collez-le dans cet onglet.</p>
    <details><summary>J’ai reçu un code par e-mail</summary><form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form></details>
    <button id="back" class="plain">Changer d’adresse</button>`)
@@ -313,12 +315,17 @@ async function enter(){
  interval=setInterval(()=>{if(!document.hidden)ui?.refresh()},60000)
 }
 document.addEventListener('visibilitychange',()=>{
- if(ui){screenArea.hidden=true;if(document.hidden){if(!el('receipt'))modal.close()}else ui.refresh(!el('receipt')).finally(()=>{screenArea.hidden=document.hidden})}
+ if(ui){
+  screenArea.hidden=true
+  if(document.hidden){
+   if(modal.open&&!el('receipt')&&!el('assistMission'))modal.close()
+  }else ui.refresh(!modal.open).finally(()=>{screenArea.hidden=document.hidden})
+ }
 })
 auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){quit();login()}})
 function networkState(){
  el('network').hidden=navigator.onLine
- if(navigator.onLine&&ui&&!document.hidden)ui.refresh(true)
+ if(navigator.onLine&&ui&&!document.hidden)ui.refresh(!modal.open)
 }
 window.addEventListener('online',networkState)
 window.addEventListener('offline',networkState)

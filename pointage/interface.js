@@ -86,6 +86,7 @@ function startUI(api,me){
    if(stopped||i!==serial)return
    if(!next.profils.some(p=>p.user_id===me.user_id&&p.actif&&p.role===me.role)){api.exit();return}
    if(modal.open&&!force){
+    if(el('action')?.querySelector('.primary:disabled')){pending=true;return}
     if(JSON.stringify([d.habilitations,d.profils,d.chantiers,d.tarifs,d.planning])===JSON.stringify([next.habilitations,next.profils,next.chantiers,next.tarifs,next.planning])){pending=true;return}
     modal.close();notice('Accès ou planning modifié. Vérifiez les nouvelles données.')
    }
@@ -142,7 +143,8 @@ function startUI(api,me){
     const planned=d.planning.find(p=>p.id===v.planning_id)
     if(v.unite==='mission'&&!planned)fail('Ouvrez la mission publiée pour déclarer son forfait.')
     if(planned?.reponse==='refuse')fail('Cette mission a été refusée.')
-   if(planned?.unite_prevue&&planned.unite_prevue!==v.unite)fail('Choisissez la rémunération prévue sur la mission.')
+    if(planned&&!planned.reponse)fail('Acceptez la mission avant de pointer.')
+    if(planned?.unite_prevue&&planned.unite_prevue!==v.unite)fail('Choisissez la rémunération prévue sur la mission.')
     if(v.unite==='mission'&&d.declarations.some(r=>r.id!==old?.id&&r.planning_id===v.planning_id))fail('Forfait déjà déclaré pour cette mission.')
     await change('declarer',{values:v,id:old?.id,version:old?.version})
     selected='';month=v.jour.slice(0,7);day=v.jour;view=1;render();notice(duration(net(v))+' envoyées pour validation')
@@ -201,17 +203,17 @@ function startUI(api,me){
    <button type="button" class="wide" id="suggest">Préremplir la mission</button>
    <small id="suggestion" role="status">Écrivez ou utilisez la dictée du clavier. Analyse sur cet appareil.</small></details>
    ${models('tache').length?'<label>Modèle de tâche<select id="taskPreset"><option value="">Saisie libre</option>'+opts(models('tache').map(m=>[m.id,m.libelle]))+'</select></label>':''}
-   <label>Mission<textarea rows="2" required name="task" maxlength="3500" placeholder="Ex. Réceptionner les menuiseries"></textarea></label><label>Étapes · une par ligne<textarea name="steps" rows="2" placeholder="Vérifier les quantités&#10;Signer le BL"></textarea></label>
+   <label>Mission<textarea rows="2" required name="task" maxlength="3500" placeholder="Ex. Réceptionner les menuiseries"></textarea></label>
    <div class="grid times"><label>Jour<input type="date" name="date" value="${day}" required></label><label>Attribuer à<select name="who" required><option value="">Choisir</option>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef|| (people.length===1?people[0].user_id:''))}</select></label></div>
-   <label>Chantier · société à facturer<select name="access" required></select></label>
+   <div class="grid times"><label>Chantier<select id="missionSite" required></select></label><label>Société à facturer<select name="access" required></select></label></div>
    <label>Rémunération<select name="unite_prevue" required></select></label>
    <label id="gridLabel" hidden>Grille à la journée<select name="gridRate"><option value="">Tarif convenu ou libre</option>${opts(gridOptions())}</select></label>
    <label>Tarif libre HT (€) · cette mission<input type="number" step=".01" min=".01" max="99999999.99" inputmode="decimal" name="freeRate" placeholder="Conserver le tarif convenu"></label>
    ${models('adresse').length?'<label>Adresses enregistrées<select id="placePreset"><option value="">Adresse du chantier</option>'+opts(models('adresse').map(m=>[m.id,m.libelle]))+'</select></label>':''}
    <label>Adresse du rendez-vous<input name="address"  maxlength="350" autocomplete="off" placeholder="Rue, code postal, ville" required></label>
    <div class="grid times"><label>Début<input type="time" name="start" value="08:00" required></label><label>Fin<input type="time" name="end" value="12:00" required></label></div>
-   <label class="attachments">＋ Bon de livraison ou photos<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" name="files"></label>
-   <small>5 fichiers maximum · 10 Mo chacun</small><button type="submit" class="plain wide" value="draft">Créer le brouillon</button>`,'Publier la mission',async (v,action)=>{
+   <details id="extras"><summary>Étapes, photos et bons de livraison</summary><label>Étapes · une par ligne<textarea name="steps" rows="2" placeholder="Vérifier les quantités&#10;Signer le BL"></textarea></label><label class="attachments">＋ Bon de livraison ou photos<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" name="files"></label>
+   <small>5 fichiers maximum · 10 Mo chacun</small></details><div id="estimate" role="status"></div><button type="submit" class="plain wide" value="draft">Créer le brouillon</button>`,'Publier la mission',async (v,action)=>{
     const h=d.habilitations.find(a=>a.id===v.access&&a.chef_id===v.who&&available(a,v.date))
     if(!h)fail('Vérifiez les droits dans Accès.')
     if(!v.task.trim()||!v.address.trim())fail('Précisez la mission et le lieu.')
@@ -232,7 +234,19 @@ function startUI(api,me){
     await refresh(true)
   })
   const f=el('action').elements
-  el('action').querySelector('.primary').value='publish'
+  const send=el('action').querySelector('.primary')
+  send.value='publish'
+  const footer=document.createElement('div')
+  footer.className='publishBar'
+  send.before(footer);footer.append(el('action').querySelector('[value=draft]'),send)
+  function estimate(){
+   const amount=Number(f.freeRate.value||d.tarifs.find(t=>t.habilitation_id===f.access.value&&t.unite===f.unite_prevue.value)?.montant_ht)
+   const minutes=mins(f.end.value)-mins(f.start.value)
+   el('estimate').textContent=amount&&minutes>0?(f.unite_prevue.value==='heure'?duration(minutes)+' avant pause · '+euros(amount*minutes/60):units[f.unite_prevue.value]+' · '+euros(amount))+' HT prévus':''
+  }
+  el('action').addEventListener('input',estimate)
+  el('action').addEventListener('change',()=>{estimate();if(f.steps.value.trim())el('extras').open=true})
+
   if(el('taskPreset'))el('taskPreset').onchange=e=>{
    const t=models('tache').find(m=>m.id===e.target.value)
    if(t){const [label,...rest]=t.valeur.split('\n');f.task.value=label;f.steps.value=rest.join('\n')}
@@ -250,25 +264,36 @@ function startUI(api,me){
    f.unite_prevue.innerHTML=(options.length===1?'':'<option value="">Choisir le mode</option>')+opts(options.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']))
   }
   if(el('placePreset'))el('placePreset').onchange=()=>{const before=f.unite_prevue.value;address();f.unite_prevue.value=before}
-  function choices(){
-   const hs=d.habilitations.filter(h=>h.chef_id===f.who.value&&available(h,f.date.value))
-   f.access.innerHTML=(hs.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':hs.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(hs.slice().sort((a,b)=>Number(cimenta(b))-Number(cimenta(a))).map(h=>[h.id,title(h)+' · '+company(h)]),hs.filter(cimenta).length===1?hs.find(cimenta).id:'')
+  const missionSite=el('missionSite')
+  function authorized(){return d.habilitations.filter(h=>h.chef_id===f.who.value&&available(h,f.date.value))}
+  missionSite.onchange=()=>{
+   const payers=authorized().filter(h=>h.chantier_id===missionSite.value)
+   const preferred=payers.find(cimenta)
+   f.access.innerHTML=(preferred||payers.length===1?'':'<option value="">Choisir</option>')+opts(payers.map(h=>[h.id,company(h)]),preferred?.id)
    address();resetPrice()
   }
-  f.access.onchange=()=>{address();resetPrice()};f.who.onchange=f.date.onchange=choices;choices()
+  function choices(){
+   const previous=missionSite.value
+   const sites=group(authorized(),h=>h.chantier_id).map(([h])=>[h.chantier_id,title(h)])
+   missionSite.innerHTML=(sites.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':sites.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(sites,previous)
+   missionSite.onchange()
+  }
+  f.access.onchange=()=>{address();resetPrice()};f.who.onchange=f.date.onchange=choices;choices();estimate()
   el('suggest').onclick=()=>{
    try{
     const proposal=proposeMission(el('instruction').value,people,d.chantiers,models('tache'),f.date.value)
     f.who.value=proposal.who;f.date.value=proposal.date;f.start.value=proposal.debut;f.end.value=proposal.fin
     choices()
+    missionSite.value=proposal.site||'';missionSite.onchange()
     const selectedSites=d.habilitations.filter(h=>h.chef_id===proposal.who&&available(h,proposal.date)&&h.chantier_id===proposal.site)
     f.access.value=(selectedSites.find(cimenta)||selectedSites.length===1&&selectedSites[0])?.id||''
     f.access.onchange()
-    if(proposal.mode)f.unite_prevue.value=proposal.mode
+    if(proposal.mode){f.unite_prevue.value=proposal.mode;if(!f.unite_prevue.value){f.unite_prevue.insertAdjacentHTML("afterbegin",'<option value="">Mode non autorisé · choisir</option>');f.unite_prevue.value=""}}
     resetPrice()
     if(proposal.mode&&f.unite_prevue.value&&proposal.amount)f.freeRate.value=proposal.amount
     const [label,...rest]=proposal.task.split('\n')
     if(!f.task.value.trim()){f.task.value=label;if(!f.steps.value)f.steps.value=rest.join('\n')}
+    estimate();el('extras').open=!!f.steps.value.trim()
     const missing=[!f.who.value&&'intervenant',!f.access.value&&'chantier ou affectation',!f.task.value&&'mission',(!f.unite_prevue.value||proposal.amount&&!f.freeRate.value)&&'tarif'].filter(Boolean)
     el('suggestion').textContent=(missing.length?'À préciser — '+missing.join(', ')+'. ':'')+'Relisez le lieu, les horaires, la tâche et le prix avant enregistrement.'
    }catch(e){el('suggestion').textContent=message(e)}
@@ -313,7 +338,7 @@ function startUI(api,me){
  function expenses(mission){
   const statuses={soumis:'À vérifier',accepte:'À rembourser',rembourse:'Remboursé',refuse:'Refusé'}
   const list=(d.frais||[]).filter(r=>mission?r.planning_id===mission.id:matches(r)&&new Date(r.cree).toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'}).startsWith(month))
-  if(!list.length&&(!mission||admin))return ''
+  if(!list.length&&(!mission||admin||mission.reponse!=='accepte'))return ''
   const total=sum(list.filter(r=>r.etat==='accepte'),r=>Math.round(Number(r.montant)*100))/100
   return `<section class="paper expenses"><div class="row"><h2>Avances de frais</h2>${mission&&!admin?btn('＋ Ajouter un frais',()=>expense(mission),'primary'):''}</div>
   <small>${mission?'':'Par mois de dépôt · '}${euros(total)} à rembourser · hors rémunération</small>
@@ -342,7 +367,7 @@ function startUI(api,me){
   const docs=Array.isArray(x.documents)?x.documents.filter(p=>typeof p==='string'&&p.startsWith(x.id+'/')&&!p.includes('..')):[]
   const entries=d.declarations.filter(r=>r.planning_id===x.id)
   const agreed=d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite_prevue)
-  const active=!admin&&x.reponse!=='refuse'&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
+  const active=!admin&&x.reponse==='accepte'&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
   async function save(status,bits=done,text=note){
    if(saving)fail('Enregistrement en cours.')
    const value='[Étapes '+bits.map(Number).join('')+']\n'+text
@@ -390,7 +415,7 @@ function startUI(api,me){
   if(!waiting.length)return ''
   const refused=waiting.filter(x=>x.reponse==='refuse').length
   const items=waiting.map(x=>control('Consulter '+progress(x).name,()=>openMission(x),'inboxItem',`<span>${esc(title(access(x)))} · ${esc(progress(x).name)}<small>${admin?esc(person(x.chef_id))+' · ':''}${dateLabel(x.jour)} · ${slot(x)}</small></span><b>${x.reponse==='refuse'?'Refusée':admin?'En attente':'Répondre'} ${icon('right')}</b>`)).join('')
-  return `<details class="inbox" ${!admin||refused?'open':''}><summary>${admin?'Réponses attendues':'Missions à confirmer'} · ${waiting.length-refused}${refused?' — '+refused+' refus à traiter':''}</summary>${items}</details>`
+  return `<details class="inbox" ${refused?'open':''}><summary>${admin?'Réponses attendues':'Missions à confirmer'} · ${waiting.length-refused}${refused?' — '+refused+' refus à traiter':''}</summary>${items}</details>`
  }
  function dashboard(week,start,drafts,publish,go){
   const m=day.slice(0,7),rows=d.recap_lignes.filter(r=>matches(r)&&r.mois===m+'-01')
@@ -551,7 +576,7 @@ function startUI(api,me){
   if(!pairs.length)return addSite()
   const presets=(d.modeles||[]).filter(m=>['heure','mission'].includes(m.type)).concat(gridOptions().map(([valeur,libelle])=>({type:'jour',libelle,valeur})))
   dialogForm('Affecter à un chantier',`<label>Intervenant<select name="chef_id" required>${opts(people.map(p=>[p.user_id,person(p.user_id)]),who||chef)}</select></label>
-   <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]),pairs.filter(cimenta).length===1?0:'')}</select></label>
+   <div class="grid"><label>Chantier<select id="grantSite" required><option value="">Choisir</option>${opts(group(pairs,h=>h.chantier_id).map(([h])=>[h.chantier_id,title(h)]))}</select></label><label>Société à facturer<select name="pair" required></select></label></div>
    <div class="grid"><label>Du<input name="du" type="date" value="${today()}" required></label><label>Au (facultatif)<input name="au" type="date"></label></div>
    ${presets.length?'<label>Tarif enregistré<select id="preset"><option value="">Saisie libre</option>'+opts(presets.map((m,i)=>[i,m.libelle+' · '+euros(m.valeur)+' / '+units[m.type]]))+'</select></label>':''}
    <div class="grid"><label>Mode<select name="mode"><option value="heure">À l’heure</option><option value="mission">Au forfait</option><option value="jour">À la journée</option></select></label><label>Montant HT (€)<input name="rate" type="number" required min=".01" step=".01"></label></div>
@@ -565,6 +590,13 @@ function startUI(api,me){
     return change('autoriser',{values:{chef_id:v.chef_id,chantier_id,societe_id,du:v.du,au:v.au||null},rates})
    })
   const f=el('action').elements
+  const grantSite=el('grantSite')
+  grantSite.onchange=()=>{
+   const choices=pairs.filter(h=>h.chantier_id===grantSite.value)
+   f.pair.innerHTML=(choices.length?'':'<option value="">Choisir le chantier</option>')+opts(choices.map(h=>[pairs.indexOf(h),company(h)]),pairs.indexOf(choices.find(cimenta)))
+  }
+  if(grantSite.options.length===2)grantSite.selectedIndex=1
+  grantSite.onchange()
   ;(f.mode.onchange=()=>{el('gridInfo').hidden=f.mode.value!=='jour';el('otherMode').hidden=f.mode.value==='jour';el('otherRate').textContent=f.mode.value==='heure'?'Forfait HT (€)':'Tarif horaire HT (€)';f.other.value=''})()
   if(el('preset'))el('preset').onchange=e=>{const m=presets[e.target.value];if(!m){f.rate.value='';return}if(m){el('dailyHint').textContent=(d.grille||[]).find(g=>Number(g.prix)===Number(m.valeur))?.info||'';f.mode.value=m.type;f.mode.onchange();f.rate.value=m.valeur}}
  }
