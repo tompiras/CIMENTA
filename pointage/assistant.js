@@ -43,3 +43,29 @@ function interpret(text,sites,selected){
  const match=names.length===1?names[0]:ranked[0]?.n>0&&ranked[0].n!==ranked[1]?.n?ranked[0].x:null
  return {date,debut,fin,pause_min,site:match?.id}
 }
+
+// Préparation locale par proximité avec les tâches types et les exemples du métier.
+function proposeMission(text,people,sites,models,selected){
+ const words=t=>new Set(normal(t).split(' ').filter(x=>x.length>2&&!['les','des','une','pour','sur','chez','avec','demain','chantier'].includes(x)))
+ const s=normal(text),input=words(text)
+ const first=selected||today()
+ const date=/\bapres demain\b/.test(s)?shift(today(),2):/\bdemain\b/.test(s)?shift(today(),1):first
+ const span=interpret(text.replace(/(?:après[- ]?)?demain/gi,''),sites,date)
+ const hits=people.filter(p=>[p.prenom,p.nom,...(normal(p.prenom)==='nicolas'?['nico']:[])].some(n=>n&&input.has(normal(n))))
+ const examples=[
+  ['Livraison et manutention','livraison manutention livrer réception approvisionnement charger chargement décharger déchargement'],
+  ['Gestion et suivi','suivi gestion commandes commander coordination'],
+  ['Intervention technique','technique client rendez visite contrôle inspection'],
+  ['Évacuation des déchets','évacuation déchets gravats déchetterie évacuer encombrants']
+ ]
+ const candidates=models.map(x=>[x.valeur,x.libelle+' '+x.valeur]).concat(examples)
+ const scores=candidates.map(([task,description])=>{
+  const tokens=words(description),common=[...tokens].filter(t=>input.has(t)).length
+  return {task,score:common/Math.sqrt(Math.max(1,tokens.size*input.size))}
+ }).sort((a,b)=>b.score-a.score)
+ const task=scores[0].score>scores[1].score?scores[0].task:''
+ const mode=/\bforfait\b/.test(s)?'mission':/\b(heure|horaire)\b/.test(s.replace(/\d+\s*heures?/g,''))?'heure':/\bquart\b/.test(s)?'quart':/\bdemi journee\b/.test(s)?'demi':/\b(journee|par jour)\b/.test(s)?'jour':''
+ const amounts=[...text.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?\b)/gi)]
+ const amount=amounts.length===1&&!/\b(frais|ttc|rembourser)\b/.test(s)?amounts[0][1].replace(',','.'):''
+ return {...span,who:hits.length===1?hits[0].user_id:'',task,mode,amount}
+}

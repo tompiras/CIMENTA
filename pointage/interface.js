@@ -46,12 +46,23 @@ function dialogForm(title,body,ok,submit){
  el('panel').innerHTML=`<div class="row"><h2>${esc(title)}</h2><button class="plain" id="cancel" aria-label="Fermer">${icon("close")}</button></div><form id="action">${body}<button class="primary wide">${esc(ok)}</button></form>`
  modal.showModal();el('cancel').onclick=()=>modal.close()
  el('action').onsubmit=async e=>{
-  e.preventDefault();const f=e.currentTarget,btn=f.querySelector('button.primary');btn.disabled=true
-  try{const after=await submit(Object.fromEntries(new FormData(f)));modal.close();if(typeof after==='function')after()}catch(err){el('issue').textContent=message(err)}finally{btn.disabled=false}
+  e.preventDefault();const f=e.currentTarget,btn=f.querySelector('button.primary');if(btn.disabled)return;btn.disabled=true
+  try{const after=await submit(Object.fromEntries(new FormData(f)),e.submitter?.value);modal.close();if(typeof after==='function')after()}catch(err){el('issue').textContent=message(err)}finally{btn.disabled=false}
  }
 }
 modal.onclose=()=>{if(!modal.open)el('panel').replaceChildren()}
 function startUI(api,me){
+ let expanded=false
+ function zoom(){
+  expanded=!expanded;render()
+  screenArea.querySelector('.zoom')?.focus({preventScroll:true})
+  window.scrollTo(0,0)
+ }
+ const escapeAgenda=e=>{if(e.key==='Escape'&&expanded&&!modal.open&&!selected&&view===0)zoom()}
+ document.addEventListener('keydown',escapeAgenda)
+ const toggle=()=>control(expanded?'Réduire l’agenda':'Agrandir l’agenda',zoom,'zoom',icon('calendar')+'Agenda '+(expanded?'↙':'↗'))
+ const cimenta=h=>company(h).trim().toUpperCase()==='CIMENTA CONSTRUCTION'
+ const validated=()=>'<details class="paper approved"><summary>Chantiers validés · '+d.chantiers.filter(c=>c.actif&&c.valide).length+'</summary>'+d.chantiers.filter(c=>c.actif&&c.valide).map(c=>'<p>'+esc(c.code)+' · '+esc(c.libelle)+'<small>'+esc(c.adresse)+'</small></p>').join('')+'</details>'
  let d,view=0,day=today(),month=day.slice(0,7),chef='',actions=[],serial=0,stopped=false,pending=false
  const admin=me.role==='admin',tabs=admin?['Pilotage','Validation','Relevés','Accès']:['Planning','Mes heures','Relevés']
  const control=(label,fn,cls,content)=>`<button aria-label="${esc(label)}" class="${cls}" data-n="${actions.push(fn)-1}">${content}</button>`
@@ -87,8 +98,9 @@ function startUI(api,me){
  modal.addEventListener('close',()=>{if(pending&&!stopped)refresh()})
  async function change(op,data){
   const res=await api.write(op,data)
+  if(op==='planning_publier')await sendAlerts(data.p_ids,data.p_versions,'publie')
   await refresh(true)
-  if(d&&op!=='planning_marquer')notice(res?.statut==='bloquee'?'Rapprochement bloqué · '+res.motif:op==='rapprocher'?'Facture rapprochée. Aucun paiement effectué.':'Enregistré.')
+  if(d&&op!=='planning_marquer'&&op!=='planning_publier')notice(res?.statut==='bloquee'?'Rapprochement bloqué · '+res.motif:op==='rapprocher'?'Facture rapprochée. Aucun paiement effectué.':'Enregistré.')
  }
  function reason(label,op,args){
   dialogForm(label,'<label>Motif<textarea name="motif" maxlength="500" required></textarea></label>','Confirmer',v=>{
@@ -129,15 +141,16 @@ function startUI(api,me){
     v.planning_id=v.jour===date&&initial===v.habilitation_id?(plan?.id||old?.planning_id||null):linked.length===1?linked[0].id:null
     const planned=d.planning.find(p=>p.id===v.planning_id)
     if(v.unite==='mission'&&!planned)fail('Ouvrez la mission publiée pour déclarer son forfait.')
-    if(planned?.unite_prevue&&planned.unite_prevue!==v.unite)fail('Choisissez la rémunération prévue sur la mission.')
+    if(planned?.reponse==='refuse')fail('Cette mission a été refusée.')
+   if(planned?.unite_prevue&&planned.unite_prevue!==v.unite)fail('Choisissez la rémunération prévue sur la mission.')
     if(v.unite==='mission'&&d.declarations.some(r=>r.id!==old?.id&&r.planning_id===v.planning_id))fail('Forfait déjà déclaré pour cette mission.')
     await change('declarer',{values:v,id:old?.id,version:old?.version})
     selected='';month=v.jour.slice(0,7);day=v.jour;view=1;render();notice(duration(net(v))+' envoyées pour validation')
    })
   const eligible=()=>d.habilitations.filter(h=>h.chef_id===me.user_id&&available(h,el('jour').value))
-  const unitsList=()=>{const fixed=plan||d.planning.find(x=>x.id===old?.planning_id);const allowed=d.tarifs.filter(t=>t.habilitation_id===el('payer').value&&(!fixed?.unite_prevue||fixed.habilitation_id!==t.habilitation_id||fixed.unite_prevue===t.unite));el('unit').innerHTML=(allowed.length>1?'<option value="">Choisir l’unité</option>':'')+opts(allowed.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']),old?.unite)||'<option value="">Aucun tarif convenu</option>'}
+  const unitsList=()=>{const fixed=plan||d.planning.find(x=>x.id===old?.planning_id);const allowed=d.tarifs.filter(t=>t.habilitation_id===el('payer').value&&(!fixed?.unite_prevue||fixed.habilitation_id!==t.habilitation_id||fixed.unite_prevue===t.unite));el('unit').innerHTML=(allowed.length>1?'<option value="">Choisir l’unité</option>':'')+opts(allowed.map(t=>[t.unite,units[t.unite]+' · '+euros(fixed?.habilitation_id===t.habilitation_id?(fixed.prix_mission??t.montant_ht):t.montant_ht)+' HT']),old?.unite)||'<option value="">Aucun tarif convenu</option>'}
   const pay=()=>{let hs=eligible().filter(x=>x.chantier_id===el('chantier').value)
-   el('payer').innerHTML=(hs.length>1?'<option value="">Choisir la société</option>':'')+opts(hs.map(h=>[h.id,company(h)]),initial);unitsList()}
+   el('payer').innerHTML=(hs.length>1?'<option value="">Choisir la société</option>':'')+opts(hs.map(h=>[h.id,company(h)]),hs.some(h=>h.id===initial)?initial:hs.find(cimenta)?.id);unitsList()}
   const sites=()=>{const hs=eligible();const picked=proposal?.site||hs.find(h=>h.id===initial)?.chantier_id
    el('chantier').innerHTML=(hs.length?'<option value="">Choisir le chantier</option>':'<option value="">Aucun chantier autorisé</option>')+opts(group(hs,x=>x.chantier_id).map(([h])=>[h.chantier_id,title(h)]),picked);pay()}
   el('jour').onchange=sites;el('chantier').onchange=pay;el('payer').onchange=unitsList;sites()
@@ -173,38 +186,64 @@ function startUI(api,me){
   const found=/^Adresse : ([^\n]+)\n/.exec(x.taches)
   return {address:found?.[1]||site(access(x))?.adresse||'',task:x.taches.slice(found?.[0].length||0)}
  }
+ const fractions={jour:1,demi:2,quart:4}
+ const gridOptions=()=>(d.grille||[]).map(r=>[r.prix,'Cat. '+r.id+' · '+r.libelle+' · '+r.prix+' €/j'])
+ async function sendAlerts(ids,versions,etat){
+  const messages=await Promise.allSettled(ids.map((id,i)=>api.notify?.(id,versions[i],etat)))
+  const failed=messages.filter(r=>!r.value).length
+  notice((etat==='publie'?'Publication effectuée. ':'Mission supprimée. ')+(failed?failed+' notification(s) e-mail non confirmée(s). Vérifiez avec l’équipe.':'Notification transmise au service e-mail.'))
+ }
  function createMission(){
   const people=d.profils.filter(p=>p.role==='chef'&&p.actif)
   dialogForm('Nouvelle mission',`
+   <details id="assistMission"><summary>Préparer à partir d’une phrase</summary>
+   <textarea rows="3" maxlength="600" id="instruction" aria-label="Consigne" placeholder="Demain, Alex au chantier de 8 h à 17 h, livraison, forfait 150 €"></textarea>
+   <button type="button" class="wide" id="suggest">Préremplir la mission</button>
+   <small id="suggestion" role="status">Écrivez ou utilisez la dictée du clavier. Analyse sur cet appareil.</small></details>
    ${models('tache').length?'<label>Modèle de tâche<select id="taskPreset"><option value="">Saisie libre</option>'+opts(models('tache').map(m=>[m.id,m.libelle]))+'</select></label>':''}
    <label>Mission<textarea rows="2" required name="task" maxlength="3500" placeholder="Ex. Réceptionner les menuiseries"></textarea></label><label>Étapes · une par ligne<textarea name="steps" rows="2" placeholder="Vérifier les quantités&#10;Signer le BL"></textarea></label>
    <div class="grid times"><label>Jour<input type="date" name="date" value="${day}" required></label><label>Attribuer à<select name="who" required><option value="">Choisir</option>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef|| (people.length===1?people[0].user_id:''))}</select></label></div>
    <label>Chantier · société à facturer<select name="access" required></select></label>
    <label>Rémunération<select name="unite_prevue" required></select></label>
+   <label id="gridLabel" hidden>Grille à la journée<select name="gridRate"><option value="">Tarif convenu ou libre</option>${opts(gridOptions())}</select></label>
+   <label>Tarif libre HT (€) · cette mission<input type="number" step=".01" min=".01" max="99999999.99" inputmode="decimal" name="freeRate" placeholder="Conserver le tarif convenu"></label>
    ${models('adresse').length?'<label>Adresses enregistrées<select id="placePreset"><option value="">Adresse du chantier</option>'+opts(models('adresse').map(m=>[m.id,m.libelle]))+'</select></label>':''}
    <label>Adresse du rendez-vous<input name="address"  maxlength="350" autocomplete="off" placeholder="Rue, code postal, ville" required></label>
    <div class="grid times"><label>Début<input type="time" name="start" value="08:00" required></label><label>Fin<input type="time" name="end" value="12:00" required></label></div>
    <label class="attachments">＋ Bon de livraison ou photos<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" name="files"></label>
-   <small>5 fichiers maximum · 10 Mo chacun</small>`,'Créer le brouillon',async v=>{
+   <small>5 fichiers maximum · 10 Mo chacun</small><button type="submit" class="plain wide" value="draft">Créer le brouillon</button>`,'Publier la mission',async (v,action)=>{
     const h=d.habilitations.find(a=>a.id===v.access&&a.chef_id===v.who&&available(a,v.date))
     if(!h)fail('Vérifiez les droits dans Accès.')
     if(!v.task.trim()||!v.address.trim())fail('Précisez la mission et le lieu.')
     if(v.end<=v.start)fail('La fin doit suivre le début.')
-    if(d.planning.some(x=>x.chef_id===v.who&&x.jour===v.date&&x.etat!=='retire'&&x.arrivee&&x.fin_prevue&&clock(x.arrivee)<v.end&&clock(x.fin_prevue)>v.start))fail('Cette personne a déjà une mission sur ce créneau.')
+    if(d.planning.some(x=>x.chef_id===v.who&&x.jour===v.date&&x.etat!=='retire'&&x.reponse!=='refuse'&&x.arrivee&&x.fin_prevue&&clock(x.arrivee)<v.end&&clock(x.fin_prevue)>v.start))fail('Cette personne a déjà une mission sur ce créneau.')
     const files=[...f.files.files]
     if(files.length>5||files.some(b=>!b.size||b.size>10485760||!/[.](pdf|jpe?g|png|heic|webp)$/i.test(b.name)||!['application/pdf','image/jpeg','image/png','image/heic','image/webp'].includes(b.type)))fail('Choisissez jusqu’à 5 PDF ou photos de 10 Mo maximum chacun.')
     const tasks=[v.task.trim(),v.steps.trim()].filter(Boolean).join('\n')
     if(tasks.length>3500||tasks.split('\n').length>41)fail('Limite de 40 étapes et 3 500 caractères.')
-    const values={unite_prevue:v.unite_prevue,chef_id:v.who,habilitation_id:h.id,jour:v.date,arrivee:v.start,fin_prevue:v.end,taches:'Adresse : '+v.address.trim()+'\n'+tasks,etat:'brouillon'}
-    await api.write('mission',{values,files})
-    selected='';day=v.date;chef=v.who;view=0;await refresh(true)
-    if(d)notice('Brouillon créé. Publiez pour le rendre visible.')
+    const values={prix_mission:v.freeRate?Number(v.freeRate):null,unite_prevue:v.unite_prevue,chef_id:v.who,habilitation_id:h.id,jour:v.date,arrivee:v.start,fin_prevue:v.end,taches:'Adresse : '+v.address.trim()+'\n'+tasks,etat:'brouillon'}
+    const saved=await api.write('mission',{values,files})
+    selected='';day=v.date;chef='';view=0
+    if(action==='publish'){
+     try{await api.write('planning_publier',{p_ids:[saved.id],p_versions:[1]})}
+     catch{await refresh(true);notice('Mission enregistrée. Vérifiez son statut avant de republier.');return}
+     await sendAlerts([saved.id],[1],'publie')
+    }else notice('Brouillon enregistré. Aucune notification envoyée.')
+    await refresh(true)
   })
   const f=el('action').elements
+  el('action').querySelector('.primary').value='publish'
   if(el('taskPreset'))el('taskPreset').onchange=e=>{
    const t=models('tache').find(m=>m.id===e.target.value)
    if(t){const [label,...rest]=t.valeur.split('\n');f.task.value=label;f.steps.value=rest.join('\n')}
   }
+  function resetPrice(){
+   f.freeRate.value='';f.gridRate.value=''
+   el('gridLabel').hidden=!fractions[f.unite_prevue.value]
+  }
+  f.unite_prevue.onchange=resetPrice
+  f.gridRate.onchange=()=>{f.freeRate.value=f.gridRate.value?Number(f.gridRate.value)/fractions[f.unite_prevue.value]:''}
+  f.freeRate.oninput=()=>{f.gridRate.value=''}
   function address(){
    f.address.value=models('adresse').find(m=>m.id===el('placePreset')?.value)?.valeur||site(d.habilitations.find(h=>h.id===f.access.value))?.adresse||''
    const options=d.tarifs.filter(t=>t.habilitation_id===f.access.value)
@@ -213,10 +252,27 @@ function startUI(api,me){
   if(el('placePreset'))el('placePreset').onchange=()=>{const before=f.unite_prevue.value;address();f.unite_prevue.value=before}
   function choices(){
    const hs=d.habilitations.filter(h=>h.chef_id===f.who.value&&available(h,f.date.value))
-   f.access.innerHTML=(hs.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':hs.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(hs.map(h=>[h.id,title(h)+' · '+company(h)]))
-   address()
+   f.access.innerHTML=(hs.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':hs.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(hs.slice().sort((a,b)=>Number(cimenta(b))-Number(cimenta(a))).map(h=>[h.id,title(h)+' · '+company(h)]),hs.filter(cimenta).length===1?hs.find(cimenta).id:'')
+   address();resetPrice()
   }
-  f.access.onchange=address;f.who.onchange=f.date.onchange=choices;choices()
+  f.access.onchange=()=>{address();resetPrice()};f.who.onchange=f.date.onchange=choices;choices()
+  el('suggest').onclick=()=>{
+   try{
+    const proposal=proposeMission(el('instruction').value,people,d.chantiers,models('tache'),f.date.value)
+    f.who.value=proposal.who;f.date.value=proposal.date;f.start.value=proposal.debut;f.end.value=proposal.fin
+    choices()
+    const selectedSites=d.habilitations.filter(h=>h.chef_id===proposal.who&&available(h,proposal.date)&&h.chantier_id===proposal.site)
+    f.access.value=(selectedSites.find(cimenta)||selectedSites.length===1&&selectedSites[0])?.id||''
+    f.access.onchange()
+    if(proposal.mode)f.unite_prevue.value=proposal.mode
+    resetPrice()
+    if(proposal.mode&&f.unite_prevue.value&&proposal.amount)f.freeRate.value=proposal.amount
+    const [label,...rest]=proposal.task.split('\n')
+    if(!f.task.value.trim()){f.task.value=label;if(!f.steps.value)f.steps.value=rest.join('\n')}
+    const missing=[!f.who.value&&'intervenant',!f.access.value&&'chantier ou affectation',!f.task.value&&'mission',(!f.unite_prevue.value||proposal.amount&&!f.freeRate.value)&&'tarif'].filter(Boolean)
+    el('suggestion').textContent=(missing.length?'À préciser — '+missing.join(', ')+'. ':'')+'Relisez le lieu, les horaires, la tâche et le prix avant enregistrement.'
+   }catch(e){el('suggestion').textContent=message(e)}
+  }
  }
  let selected='',saving=false
  const large=matchMedia('(min-width: 960px)')
@@ -227,7 +283,7 @@ function startUI(api,me){
   const raw=x.note_chef||'',match=/^\[Étapes ([01]+)\]\n/.exec(raw)
   const done=steps.map((_,i)=>x.statut==='fait'||match?.[1][i]==='1')
   const count=done.filter(Boolean).length
-  const label=x.etat==='brouillon'?'Brouillon':x.statut==='fait'?'Terminée':x.statut==='signale'?'Signalée':count?'En cours':'Prévue'
+  const label=x.etat==='brouillon'?'Brouillon':x.statut==='fait'?'Terminée':x.statut==='signale'?'Signalée':count?'En cours':x.reponse==='refuse'?'Refusée':x.reponse==='accepte'?'Acceptée':'À confirmer'
   return {address,name:lines[0]||title(access(x)),steps,done,count,label,note:raw.slice(match?.[0].length||0)}
  }
  const slot=x=>(clock(x.arrivee)||'Horaire libre')+(x.fin_prevue?' – '+clock(x.fin_prevue):'')
@@ -242,12 +298,51 @@ function startUI(api,me){
    <progress aria-label="Avancement de la mission" class="track" max="100" value="${100*p.count/p.steps.length}"></progress>
    <small>${p.count} / ${p.steps.length} étapes${x.documents?.length?' · '+x.documents.length+' pièce(s)':''}</small>`)
  }
+ function expense(x){
+  dialogForm('Avance de frais',`<p>${esc(title(access(x)))} · ${esc(company(access(x)))}</p>
+   <label>Objet<input name="libelle" maxlength="150" required placeholder="Ex. Stationnement"></label>
+   <label>Montant avancé TTC (€)<input name="montant" required type="number" step=".01" min=".01" max="99999999.99" inputmode="decimal"></label>
+   <label>Justificatif<input id="receipt" type="file" name="piece" accept="image/jpeg,image/png,image/heic,image/webp,application/pdf" required></label>
+   <small>Photo ou PDF · 5 Mo maximum · hors rémunération</small>`,'Transmettre la demande',async v=>{
+    if(!v.libelle.trim())fail('Indiquez le motif de la dépense.')
+    if(!v.piece.size||v.piece.size>5242880||!['image/jpeg','image/png','image/webp','image/heic','application/pdf'].includes(v.piece.type))fail('Choisissez une photo ou un PDF de 5 Mo maximum.')
+    const piece=await new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=no;reader.readAsDataURL(v.piece)})
+    await change('frais',{planning_id:x.id,libelle:v.libelle.trim(),montant:Number(v.montant),piece})
+   })
+ }
+ function expenses(mission){
+  const statuses={soumis:'À vérifier',accepte:'À rembourser',rembourse:'Remboursé',refuse:'Refusé'}
+  const list=(d.frais||[]).filter(r=>mission?r.planning_id===mission.id:matches(r)&&new Date(r.cree).toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'}).startsWith(month))
+  if(!list.length&&(!mission||admin))return ''
+  const total=sum(list.filter(r=>r.etat==='accepte'),r=>Math.round(Number(r.montant)*100))/100
+  return `<section class="paper expenses"><div class="row"><h2>Avances de frais</h2>${mission&&!admin?btn('＋ Ajouter un frais',()=>expense(mission),'primary'):''}</div>
+  <small>${mission?'':'Par mois de dépôt · '}${euros(total)} à rembourser · hors rémunération</small>
+  ${list.map(r=>{
+   const x=d.planning.find(x=>x.id===r.planning_id)
+   const action=(to,label)=>btn(label,()=>dialogForm(label+' ?',`<p>${esc(r.libelle)} · ${euros(r.montant)} TTC</p><small>Aucun paiement ne sera déclenché.</small>`,'Confirmer',()=>change('suiviFrais',{id:r.id,from:r.etat,to})))
+   return `<article><small>${esc(person(r.chef_id))} · ${x?esc(title(access(x)))+' · '+esc(company(access(x))):'Mission archivée'}</small><div class="row"><strong>${esc(r.libelle)}</strong>${euros(r.montant)} TTC</div><small>${statuses[r.etat]} · ${new Date(r.cree).toLocaleDateString('fr-FR')}</small><div class="tools">${btn('Justificatif',()=>api.receipt(r.id),'plain')}${admin?(r.etat==='soumis'?action('accepte','Accepter')+action('refuse','Refuser'):r.etat==='accepte'?action('rembourse','Marquer remboursé'):''):''}</div></article>`
+  }).join('')}</section>`
+ }
+ function decision(x,action){
+  const retirer=action==='retire'
+  const apply=async()=>{
+   await api.write('decider',{p_id:x.id,p_version:x.version,p_action:action})
+   if(retirer){
+    selected=''
+    if(x.etat==='publie')await sendAlerts([x.id],[x.version],'retire')
+    else notice('Brouillon supprimé.')
+   }else notice(action==='accepte'?'Mission acceptée.':'Mission refusée.')
+   await refresh(true)
+  }
+  if(action==='accepte')return apply()
+  dialogForm(retirer?'Supprimer la mission ?':'Refuser cette mission ?',`<p>${esc(progress(x).name)} · ${dateLabel(x.jour)}</p><small>${retirer?x.etat==='publie'?'L’intervenant sera averti par e-mail.':'Le brouillon sera retiré sans envoi.':'La direction verra votre réponse dans le planning.'}</small>`,retirer?'Confirmer la suppression':'Confirmer le refus',apply)
+ }
  function detail(x){
   const h=access(x),{address,name,steps,done,count,label,note}=progress(x)
   const docs=Array.isArray(x.documents)?x.documents.filter(p=>typeof p==='string'&&p.startsWith(x.id+'/')&&!p.includes('..')):[]
   const entries=d.declarations.filter(r=>r.planning_id===x.id)
   const agreed=d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite_prevue)
-  const active=!admin&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
+  const active=!admin&&x.reponse!=='refuse'&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
   async function save(status,bits=done,text=note){
    if(saving)fail('Enregistrement en cours.')
    const value='[Étapes '+bits.map(Number).join('')+']\n'+text
@@ -267,7 +362,7 @@ function startUI(api,me){
    <div class="row">${control('Retour au planning',()=>{selected='';render()},'plain return',icon('left')+' Planning')}<span class="badge">${label}</span></div>
    <div class="focuscols"><div><div class="scenic cover"><span class="overline">${esc(title(h))}</span><h1>${esc(name)}</h1>
    <div class="slot">${icon('calendar')}${dateLabel(x.jour,{day:'numeric',month:'short'})} · ${slot(x)}</div></div>
-   ${x.unite_prevue?'<p class="payline">'+esc(units[x.unite_prevue])+' · '+euros(d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite_prevue)?.montant_ht||0)+' HT</p>':''}
+   ${x.unite_prevue?'<p class="payline">'+esc(units[x.unite_prevue])+' · '+euros(x.prix_mission??agreed?.montant_ht??0)+' HT</p>':''}
    ${address?`<a class="route" target="_blank" rel="noreferrer" href="https://maps.apple.com/?daddr=${encodeURIComponent(address)}">${icon('pin')}<span>${esc(address)}<small>Ouvrir dans Plans</small></span>${icon('arrow')}</a>`:''}
    <div class="paper"><div class="row"><h2>À faire</h2><small>${count} / ${steps.length}</small></div>
    <progress aria-label="Avancement de la mission" class="track" max="100" value="${100*count/steps.length}"></progress>
@@ -278,6 +373,8 @@ function startUI(api,me){
    }).join('')}
    ${active?(alert?btn('Problème résolu',()=>save('prevu'),'wide'):finished?btn('Rouvrir la mission',()=>save('prevu'),'wide'):count===steps.length?btn('Terminer la mission',()=>save('fait'),'primary wide'):''):''}</div></div>
    <div>
+   ${admin?`<section class="paper actions"><small>${esc(person(x.chef_id))} · ${label}</small>${x.etat==='brouillon'?btn('Publier la mission',()=>change('planning_publier',{p_ids:[x.id],p_versions:[x.version]}),'primary wide'):''}${entries.length||x.statut!=='prevu'||(d.frais||[]).some(r=>r.planning_id===x.id)?'<small>Historique protégé · intervention engagée</small>':btn('Supprimer la mission',()=>decision(x,'retire'),'plain removeAccess')}</section>`:!x.reponse&&x.statut==='prevu'?`<section class="paper actions"><h2>Votre disponibilité</h2>${btn('Accepter',()=>decision(x,'accepte'),'primary wide')}${btn('Refuser',()=>decision(x,'refuse'),'plain wide')}</section>`:''}
+   ${x.reponse!=='refuse'?expenses(x):''}
    ${docs.length?`<div class="paper"><h2>Documents</h2>${docs.map(p=>control('Ouvrir '+p.split('/').pop(),()=>api.document(p),'doc',icon('file')+esc(p.split('/').pop().replace(/^\d+-/,'')))).join('')}</div>`:''}
    <div class="paper"><h2>${alert?'Problème signalé':'Suivi terrain'}</h2><small>${esc(person(x.chef_id))} · ${esc(company(h))}</small>
    ${note?'<p>'+esc(note)+'</p>':''}
@@ -288,6 +385,13 @@ function startUI(api,me){
    ${related.length?`<div class="paper"><h2>Sur ce chantier</h2>${related.map(y=>control('Ouvrir '+progress(y).name,()=>{if(admin)chef='';openMission(y)},'incident',esc(progress(y).name)+'<small>'+dateLabel(y.jour,{day:'numeric',month:'short'})+' · '+slot(y)+' · '+progress(y).label+'</small>')).join('')}</div>`:''}
    </div></div></section>`
  }
+ function inbox(){
+  const waiting=d.planning.filter(x=>matches(x)&&x.etat==='publie'&&x.jour>=today()&&x.statut==='prevu'&&(!x.reponse||admin&&x.reponse==='refuse')).sort((a,b)=>Number(b.reponse==='refuse')-Number(a.reponse==='refuse')||(a.jour+a.arrivee).localeCompare(b.jour+b.arrivee))
+  if(!waiting.length)return ''
+  const refused=waiting.filter(x=>x.reponse==='refuse').length
+  const items=waiting.map(x=>control('Consulter '+progress(x).name,()=>openMission(x),'inboxItem',`<span>${esc(title(access(x)))} · ${esc(progress(x).name)}<small>${admin?esc(person(x.chef_id))+' · ':''}${dateLabel(x.jour)} · ${slot(x)}</small></span><b>${x.reponse==='refuse'?'Refusée':admin?'En attente':'Répondre'} ${icon('right')}</b>`)).join('')
+  return `<details class="inbox" ${!admin||refused?'open':''}><summary>${admin?'Réponses attendues':'Missions à confirmer'} · ${waiting.length-refused}${refused?' — '+refused+' refus à traiter':''}</summary>${items}</details>`
+ }
  function dashboard(week,start,drafts,publish,go){
   const m=day.slice(0,7),rows=d.recap_lignes.filter(r=>matches(r)&&r.mois===m+'-01')
   const pendingRows=d.declarations.filter(x=>matches(x)&&x.jour.startsWith(m)&&!state(x))
@@ -296,27 +400,36 @@ function startUI(api,me){
   const jump=n=>()=>{month=m;view=n;render()}
   const total=a=>euros(sum(a,r=>Math.round(Number(r.montant_ht)*100))/100)
   const metric=(t,v,fn)=>control(t,fn,'metric','<small>'+t+icon('arrow')+'</small><strong>'+esc(v)+'</strong>')
-  const monthLabel=dateLabel(day,{month:'long'})
+  const monthLabel=dateLabel(day,{month:'long',year:'numeric'})
+  const expensesDue=(d.frais||[]).filter(r=>r.etat==='soumis'&&matches(r)&&new Date(r.cree).toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'}).startsWith(m)).length
+  const section=expanded?'Agenda':'Planning de l’équipe'
+  const cards=metric('Heures validées',duration(sum(rows,r=>r.minutes_nettes)),jump(2))+metric('Coût validé HT',total(rows),jump(2))+metric('À rapprocher HT',total(rows.filter(x=>!x.rapprochee)),jump(2))+metric('À vérifier',pendingRows.length+' saisie'+(pendingRows.length!==1?'s':'')+' · '+expensesDue+' frais',jump(1))
+  const dayCell=a=>{
+   const n=week.filter(x=>x.jour===a).length
+   return control(dateLabel(a)+(n?' · '+n+' mission'+(n>1?'s':''):''),()=>{day=a;render()},(a===day?'chosen ':'')+(n?'busy':''),'<span>'+dateLabel(a,{weekday:'short'}).replace('.','')+'</span><strong>'+a.slice(-2)+'</strong>')
+  }
   return `<div class="desk">
-   <div class="row"><div><small class="todayLabel">${dateLabel(today())}</small><h1>Tableau de bord</h1></div><div class="tools">${drafts.length?btn('Publier la semaine · '+drafts.length,publish):''}${control('Nouvelle mission',prepare,'primary create',icon('add')+' Mission')}</div></div>
-   ${quick()}<div class="metrics">${metric('À valider · '+monthLabel,pendingRows.length,jump(1))}${metric('Temps validé · '+monthLabel,duration(sum(rows,r=>r.minutes_nettes)),jump(2))}${metric('Coût validé HT · '+monthLabel,total(rows),jump(2))}${metric('Non rapproché HT · '+monthLabel,total(rows.filter(x=>!x.rapprochee)),jump(2))}</div>
-   <div class="row"><h2>Planning de l’équipe</h2><div class="tools">${btn('Aujourd’hui',()=>{day=today();render()})}${control('Semaine précédente',go(-7),'',icon('left'))}${dateLabel(start,{day:'numeric',month:'short'})} – ${dateLabel(dates[6],{day:'numeric',month:'short',year:'numeric'})}${control('Semaine suivante',go(7),'',icon('right'))}</div></div>
-   <div class="roster"><small>Intervenant</small>${dates.map(a=>btn(dateLabel(a,{weekday:'short',day:'numeric'}),()=>{day=a;render()},a===day?'chosen':'')).join('')}
-   ${people.map(p=>'<b>'+esc(person(p.user_id))+'</b>'+dates.map(a=>{
+   <div class="row lead"><div><small class="todayLabel">Pointage terrain &nbsp; / &nbsp; ${monthLabel}</small><h1>${section}</h1></div><div class="tools">${drafts.length?btn('Publier la semaine · '+drafts.length,publish):''}${control('Créer une mission',prepare,'primary create',icon('add')+' Nouvelle mission')}</div></div>
+   <div class="metrics">${cards}</div>
+   ${inbox()}<div class="row weekHead"><div class="tools">${control('Semaine précédente',go(-7),'',icon('left'))}${control('Semaine suivante',go(7),'',icon('right'))}<h2>${dateLabel(start,{day:'numeric',month:'short'})} – ${dateLabel(dates[6],{day:'numeric',month:'short',year:'numeric'})}</h2></div><div class="tools">${btn('Aujourd’hui',()=>{day=today();render()})}${toggle()}</div></div>
+   <div class="roster"><small>Équipe · ${people.length}</small>${dates.map(dayCell).join('')}
+   ${!people.length?`<section class="startTeam"><h2>${chef?'Aucune mission sur cette période':'Constituez votre équipe'}</h2><p>${chef?'Changez de semaine ou consultez toute l’équipe.':'Créez un accès et affectez un premier chantier pour commencer le planning.'}</p>${chef?btn('Toute l’équipe',()=>{chef='';render()}):btn('Créer un accès',invite,'primary')}</section>`:''}
+   ${people.map(p=>'<b><i>'+esc(((p.prenom||'')[0]||'')+((p.nom||'')[0]||''))+'</i>'+esc(person(p.user_id))+'</b>'+dates.map(a=>{
     const list=week.filter(x=>x.chef_id===p.user_id&&x.jour===a)
-    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat,`<small>${clock(x.arrivee)||'Libre'} · ${progress(x).label}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();prepare()},'vacant',icon('add')))+'</div>'
+    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat,`<small>${clock(x.arrivee)||'Libre'}${x.fin_prevue?' – '+clock(x.fin_prevue):''}${'<br>'+progress(x).label}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();prepare()},'vacant',icon('add')))+'</div>'
    }).join('')).join('')}</div>
-   <div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
+   ${quick()}${validated()}<div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
    <section class="paper"><h2>Coûts par chantier · ${monthLabel}</h2>${group(rows,r=>r.chantier_code+':'+r.societe_id).map(a=>control('Voir le relevé',jump(2),'cost','<span>'+esc(a[0].chantier_libelle)+'<small>'+esc(a[0].societe_nom)+'</small></span>'+duration(sum(a,r=>r.minutes_nettes))+'<b>'+total(a)+' HT</b>')).join('')||'<small>Aucun coût validé</small>'}</section></div></div>`
  }
  function planning(){
   const start=shift(day,-((new Date(day+'T12:00Z').getUTCDay()+6)%7)),end=shift(start,6)
-  const week=d.planning.filter(x=>matches(x)&&x.jour>=start&&x.jour<=end&&x.etat!=='retire'&&(admin||x.etat==='publie')).sort((a,b)=>(a.jour+a.arrivee).localeCompare(b.jour+b.arrivee))
+  const visible=d.planning.filter(x=>matches(x)&&x.etat!=='retire'&&(admin||x.etat==='publie'))
+  const week=visible.filter(x=>x.jour>=start&&x.jour<=end).sort((a,b)=>(a.jour+a.arrivee).localeCompare(b.jour+b.arrivee))
   const drafts=week.filter(x=>x.etat==='brouillon')
   const go=n=>()=>{day=shift(day,n);render()}
   function publish(){
    if(drafts.some(x=>{const h=access(x);return !personActive(x.chef_id)||!h||!available(h,x.jour)||h.chef_id!==x.chef_id}))fail('Une mission ne correspond plus aux accès du chef. Vérifiez le planning.')
-   dialogForm('Publier la semaine',drafts.map(x=>`<div class="card">${esc(person(x.chef_id))} · ${dateLabel(x.jour)}<p>${esc(title(access(x)))} · ${esc(company(access(x)))}</p>${clock(x.arrivee)} à ${clock(x.fin_prevue)}<p>${esc(x.taches)}</p></div>`).join(''),'Approuver et publier '+drafts.length+(drafts.length===1?' mission':' missions'),()=>change('planning_publier',{p_ids:drafts.map(x=>x.id),p_versions:drafts.map(x=>x.version)}))
+   dialogForm('Publier la semaine',drafts.map(x=>`<div class="card">${esc(person(x.chef_id))} · ${dateLabel(x.jour)}<p>${esc(title(access(x)))} · ${esc(company(access(x)))}</p>${clock(x.arrivee)} à ${clock(x.fin_prevue)}<p>${esc(x.taches)}</p>${x.prix_mission?esc(units[x.unite_prevue])+' · '+euros(x.prix_mission)+' HT':''}</div>`).join(''),'Approuver et publier '+drafts.length+(drafts.length===1?' mission':' missions'),()=>change('planning_publier',{p_ids:drafts.map(x=>x.id),p_versions:drafts.map(x=>x.version)}))
   }
   if(selected){
    const item=week.find(x=>x.id===selected)
@@ -328,27 +441,36 @@ function startUI(api,me){
   const scheduled=sum(missions,x=>x.fin_prevue&&x.arrivee?Math.max(0,mins(x.fin_prevue)-mins(x.arrivee)):0)
   const isToday=day===today(),heading=isToday?'Aujourd’hui':dateLabel(day,{day:'numeric',month:'long'})
   
+  const first=day.slice(0,7)+'-01',offset=(new Date(first+'T12:00Z').getUTCDay()+6)%7
+  const next=shift(first,32).slice(0,7)+'-01',prev=shift(first,-1).slice(0,7)+'-01'
+  const moveMonth=a=>()=>{day=a;render()}
+  const marked=new Set(visible.map(x=>x.jour))
+  const calendar=expanded?'<div class="monthGrid">'+['L','M','M','J','V','S','D'].map(n=>'<span>'+n+'</span>').join('')+'<i></i>'.repeat(offset)+Array.from({length:Number(shift(next,-1).slice(-2))},(_,i)=>{
+   const a=shift(first,i)
+   return control(dateLabel(a)+(marked.has(a)?' · mission':''),moveMonth(a),(a===day?'on ':'')+(marked.has(a)?'busy':''),String(i+1))
+  }).join('')+'</div>':''
   const dayBtns=Array.from({length:7},(_,i)=>{
    const a=shift(start,i),active=day===a
    return control(dateLabel(a),()=>{day=a;render()},[active?'on':'',a===today()?'today':'',week.some(x=>x.jour===a)?'busy':''].join(' '),`<span>${dateLabel(a,{weekday:'short'}).slice(0,3)}</span>${Number(a.slice(-2))}`)
   }).join('')
-  return `${admin?quick():''}<div class="layout"><div class="overview"><div class="scenic">
-    <div class="row"><span class="overline">${dateLabel(day,{weekday:'long',day:'numeric',month:'long'})}</span>
+  return `${expanded?'':inbox()}${admin&&!expanded?quick():''}<div class="layout"><div class="overview"><div class="scenic">
+    <div class="row">${toggle()}${expanded?`<div class="arrows">${control('Mois précédent',moveMonth(prev),'circle',icon('left'))}${control('Mois suivant',moveMonth(next),'circle',icon('right'))}</div>`:''}</div>
+    ${expanded?`<h1>${dateLabel(day,{month:'long',year:'numeric'})}</h1>${calendar}`:`<div class="row"><span class="overline">${dateLabel(day,{weekday:'long',day:'numeric',month:'long'})}</span>
     <div class="arrows">${control('Semaine précédente',go(-7),'circle',icon('left'))}${control('Semaine suivante',go(7),'circle',icon('right'))}</div></div>
     <h1>${admin?'Planning':heading}</h1>
     <div class="summary">${missions.length} mission${missions.length>1?'s':''}${scheduled?' <i></i> '+duration(scheduled)+' prévues':''}</div>
-    <div class="week">${dayBtns}</div></div>
+    <div class="week">${dayBtns}</div>`}</div>
     ${!isToday?btn('Revenir à aujourd’hui',()=>{day=today();render()},'plain backtoday'):''}
     ${admin&&drafts.length?btn('Vérifier et publier · '+drafts.length,publish,'primary wide'):''}
    </div><div class="agenda"><div class="sectionline"><h2>${admin?'Missions du jour':'Mes missions'}</h2><small>${dateLabel(day,{day:'numeric',month:'short'})}</small></div>
    ${missions.map(missionCard).join('')||empty(admin?'Aucune mission ce jour.':'Aucune mission publiée pour cette journée.')}
-   ${!admin&&day<=today()?`<div class="quick">${control('Saisie assistée',assist,'assist',icon('magic')+'<span>Saisie assistée</span>'+icon('arrow'))}${control('Ajouter des heures',()=>declare(),'manual',icon('add')+' Manuel')}</div>`:''}</div></div>`
+   ${!admin&&day<=today()?`<div class="quick">${control('Saisie assistée',assist,'assist',icon('magic')+'<span>Saisie assistée</span>'+icon('arrow'))}${control('Ajouter des heures',()=>declare(),'manual',icon('add')+' Manuel')}</div>`:''}${validated()}</div></div>`
  }
  function hours(){
   const rows=d.declarations.filter(x=>matches(x)&&x.jour.startsWith(month)).sort((a,b)=>Number(!!state(a))-Number(!!state(b))||b.jour.localeCompare(a.jour))
-  return `<section class="stats">${stat('À valider',rows.filter(r=>!state(r)).length)}${stat('À corriger',rows.filter(r=>state(r)?.etat==='retour').length)}${stat('Temps déclaré',duration(sum(rows,net)))}</section>`+
+  return expenses()+`<section class="stats">${stat('À valider',rows.filter(r=>!state(r)).length)}${stat('À corriger',rows.filter(r=>state(r)?.etat==='retour').length)}${stat('Temps déclaré',duration(sum(rows,net)))}</section>`+
    (admin?'':btn('Déclarer des heures',()=>declare(),'primary wide'))+(rows.map(x=>{
-    const v=state(x),h=access(x),ok=v?.etat==='valide',args={p_declaration:x.id,p_version:x.version},rate=d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite)
+    const v=state(x),h=access(x),ok=v?.etat==='valide',args={p_declaration:x.id,p_version:x.version},price=d.planning.find(p=>p.id===x.planning_id)?.prix_mission,rate=price?{montant_ht:price}:d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite)
     let tools=''
     if(admin&&!v)tools=btn('Valider',()=>dialogForm('Valider les heures',`<p>${esc(person(x.chef_id))} · ${dateLabel(x.jour)}</p>${esc(title(h))} · ${esc(company(h))}<p>${duration(net(x))} · ${units[x.unite]} · ${rate?euros(rate.montant_ht):'Tarif absent'}</p>`,'Confirmer',()=>change('valider',args)),'primary')+btn('Renvoyer',()=>reason('Demander une correction','retourner',args))
     if(admin&&ok&&!d.recap_lignes.some(r=>r.declaration_id===x.id&&r.rapprochee))tools=btn('Rouvrir avec motif',()=>reason('Rouvrir la ligne','corriger_ligne',{p_declaration:x.id}),'plain')
@@ -383,7 +505,7 @@ function startUI(api,me){
   }).join('')||empty('Aucune ligne validée ce mois.'))
  }
  let sub='Équipe'
- const peopleList=()=>d.profils.filter(p=>p.role==='chef')
+ const peopleList=()=>d.profils.filter(p=>p.role==='chef'&&!p.supprime_le)
  const models=(type)=>(d.modeles||[]).filter(m=>m.type===type)
  const personActive=id=>peopleList().some(p=>p.user_id===id&&p.actif)
  const gotoTeam=(name='Équipe')=>{chef='';selected='';view=3;sub=name;render();window.scrollTo(0,0)}
@@ -424,26 +546,30 @@ function startUI(api,me){
  }
  function grant(who=''){
   const people=peopleList().filter(p=>p.actif)
-  const pairs=d.chantier_societes.filter(h=>site(h)?.actif)
+  const pairs=d.chantier_societes.filter(h=>site(h)?.actif).sort((a,b)=>Number(cimenta(b))-Number(cimenta(a)))
   if(!people.length)return invite()
   if(!pairs.length)return addSite()
-  const presets=(d.modeles||[]).filter(m=>['heure','mission'].includes(m.type))
+  const presets=(d.modeles||[]).filter(m=>['heure','mission'].includes(m.type)).concat(gridOptions().map(([valeur,libelle])=>({type:'jour',libelle,valeur})))
   dialogForm('Affecter à un chantier',`<label>Intervenant<select name="chef_id" required>${opts(people.map(p=>[p.user_id,person(p.user_id)]),who||chef)}</select></label>
-   <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]))}</select></label>
+   <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]),pairs.filter(cimenta).length===1?0:'')}</select></label>
    <div class="grid"><label>Du<input name="du" type="date" value="${today()}" required></label><label>Au (facultatif)<input name="au" type="date"></label></div>
    ${presets.length?'<label>Tarif enregistré<select id="preset"><option value="">Saisie libre</option>'+opts(presets.map((m,i)=>[i,m.libelle+' · '+euros(m.valeur)+' / '+units[m.type]]))+'</select></label>':''}
-   <div class="grid"><label>Mode<select name="mode"><option value="heure">À l’heure</option><option value="mission">Au forfait</option></select></label><label>Montant HT (€)<input name="rate" type="number" required min=".01" step=".01"></label></div>
-   <details><summary>Autoriser les deux modes</summary><label id="otherRate">Autre tarif HT (€)</label><input aria-labelledby="otherRate" name="other" type="number" min=".01" step=".01"></details>`,'Activer l’accès',v=>{
+   <div class="grid"><label>Mode<select name="mode"><option value="heure">À l’heure</option><option value="mission">Au forfait</option><option value="jour">À la journée</option></select></label><label>Montant HT (€)<input name="rate" type="number" required min=".01" step=".01"></label></div>
+   <small id="gridInfo" hidden><span id="dailyHint"></span> Demi-journée et quart calculés automatiquement.</small><details id="otherMode"><summary>Autoriser les deux modes</summary><label id="otherRate">Autre tarif HT (€)</label><input aria-labelledby="otherRate" name="other" type="number" min=".01" step=".01"></details>`,'Activer l’accès',v=>{
     if(v.au&&v.au<v.du)fail('Vérifiez les dates.')
     const rates=[{unite:v.mode,montant_ht:Number(v.rate)}]
-    if(v.other)rates.push({unite:v.mode==='heure'?'mission':'heure',montant_ht:Number(v.other)})
+    if(v.mode==='jour')rates.push(...['demi','quart'].map(unite=>({unite,montant_ht:Math.round(Number(v.rate)*100/fractions[unite])/100})))
+    else if(v.other)rates.push({unite:v.mode==='heure'?'mission':'heure',montant_ht:Number(v.other)})
     const {chantier_id,societe_id}=pairs[v.pair]
     if(d.habilitations.some(h=>h.actif&&!h.revoque_le&&h.chef_id===v.chef_id&&h.chantier_id===chantier_id&&h.societe_id===societe_id&&(!v.au||h.du<=v.au)&&(!h.au||v.du<=h.au)))fail('Cette affectation existe déjà sur la période.')
     return change('autoriser',{values:{chef_id:v.chef_id,chantier_id,societe_id,du:v.du,au:v.au||null},rates})
    })
   const f=el('action').elements
-  ;(f.mode.onchange=()=>{el('otherRate').textContent=f.mode.value==='heure'?'Forfait HT (€)':'Tarif horaire HT (€)';f.other.value=''})()
-  if(el('preset'))el('preset').onchange=e=>{const m=presets[e.target.value];if(m){f.mode.value=m.type;f.mode.onchange();f.rate.value=m.valeur}}
+  ;(f.mode.onchange=()=>{el('gridInfo').hidden=f.mode.value!=='jour';el('otherMode').hidden=f.mode.value==='jour';el('otherRate').textContent=f.mode.value==='heure'?'Forfait HT (€)':'Tarif horaire HT (€)';f.other.value=''})()
+  if(el('preset'))el('preset').onchange=e=>{const m=presets[e.target.value];if(!m){f.rate.value='';return}if(m){el('dailyHint').textContent=(d.grille||[]).find(g=>Number(g.prix)===Number(m.valeur))?.info||'';f.mode.value=m.type;f.mode.onchange();f.rate.value=m.valeur}}
+ }
+ function removeAccess(p){
+  dialogForm('Supprimer l’accès ?',`<p>${esc(person(p.user_id))} · ${esc(p.email)}</p><p>L’accès et les affectations seront fermés. L’historique des missions, heures et frais restera disponible. Pour une pause temporaire, utilisez Suspendre.</p>`,'Supprimer l’accès',()=>change('supprimer',{id:p.user_id}))
  }
  function account(p){
   dialogForm(p.actif?'Suspendre cet accès ?':'Réactiver cet accès ?',`<p>${esc(person(p.user_id))} · ${esc(p.email)}</p><p>${p.actif?'Toutes les missions et les saisies seront bloquées. L’historique est conservé.':'Les affectations encore valides seront accessibles après une nouvelle connexion.'}</p>`,p.actif?'Suspendre':'Réactiver',()=>change('compte',{id:p.user_id,actif:!p.actif}))
@@ -456,13 +582,13 @@ function startUI(api,me){
   const head=`<div class="sections">${pages.map(t=>btn(t,()=>gotoTeam(t),sub===t?'on':'')).join('')}</div>`
   if(sub==='CIMENTA OS')return head+osPage()
   if(sub==='Modèles')return head+`<div class="row"><h2>Bibliothèque</h2>${btn('＋ Modèle',()=>templateDialog(),'primary')}</div><div class="catalog">${[['tache','Tâches'],['adresse','Adresses'],['heure','À l’heure'],['mission','Forfaits']].map(([k,l])=>`<div class="paper"><div class="row"><h3>${l}</h3>${control('Ajouter · '+l,()=>templateDialog(k),'plain',icon('add'))}</div>${models(k).map(m=>`<div class="row assign"><div>${esc(m.libelle)}<small>${esc(units[k]?euros(m.valeur)+' HT':m.valeur)}</small></div>${btn('Retirer',()=>dialogForm('Retirer le modèle ?',esc(m.libelle),'Retirer',()=>change('oublier',{id:m.id})),'plain')}</div>`).join('')||'<small>Aucun modèle enregistré</small>'}</div>`).join('')}</div>`
-  if(sub==='Chantiers')return head+`<div class="row"><h2>Chantiers · ${d.chantiers.length}</h2>${btn('＋ Chantier',()=>addSite(),'primary')}</div><div class="catalog">${d.chantiers.map(c=>`<div class="paper"><small>${esc(c.code)}</small><h3>${esc(c.libelle)}</h3><p>${esc(c.adresse)}</p>${d.chantier_societes.filter(h=>h.chantier_id===c.id).map(h=>'<small>'+esc(company(h))+'</small>').join('')}${btn('Ajouter un payeur',()=>addSite(c),'plain')}</div>`).join('')}</div>`
-  return head+`<div class="row"><h2>Intervenants · ${peopleList().length}</h2>${btn('＋ Créer un accès',invite,'primary')}</div>${peopleList().map(p=>`<section class="paper"><div class="row"><div><h3>${esc(person(p.user_id))} · ${p.actif?'Actif':'Suspendu'}</h3><small>${esc(p.email)}</small></div><div class="tools">${p.actif?btn('＋ Affecter',()=>grant(p.user_id)):''}${btn(p.actif?'Suspendre':'Réactiver',()=>account(p),'plain')}</div></div>${active.filter(h=>h.chef_id===p.user_id).map(line).join('')||'<small>Aucun chantier attribué</small>'}</section>`).join('')||empty('Créez un accès pour attribuer le premier chantier.') }`
+  if(sub==='Chantiers')return head+validated()+`<div class="row"><h2>Chantiers · ${d.chantiers.length}</h2>${btn('＋ Chantier',()=>addSite(),'primary')}</div><div class="catalog">${d.chantiers.map(c=>`<div class="paper"><small>${esc(c.code)}</small><h3>${esc(c.libelle)}</h3><p>${esc(c.adresse)}</p>${d.chantier_societes.filter(h=>h.chantier_id===c.id).map(h=>'<small>'+esc(company(h))+'</small>').join('')}${c.valide?'<small>Validé</small>':btn('Valider le chantier',()=>dialogForm('Chantier signé ?',esc(c.libelle),'Confirmer',()=>change('valideSite',{id:c.id})))}${btn('Ajouter un payeur',()=>addSite(c),'plain')}</div>`).join('')}</div>`
+  return head+`<div class="row"><h2>Intervenants · ${peopleList().length}</h2>${btn('＋ Créer un accès',invite,'primary')}</div>${peopleList().map(p=>`<section class="paper"><div class="row"><div><h3>${esc(person(p.user_id))} · ${p.actif?'Actif':'Suspendu'}</h3><small>${esc(p.email)}</small></div><div class="tools">${p.actif?btn('＋ Affecter',()=>grant(p.user_id)):''}${btn(p.actif?'Suspendre':'Réactiver',()=>account(p),'plain')}${btn('Supprimer l’accès',()=>removeAccess(p),'plain removeAccess')}</div></div>${active.filter(h=>h.chef_id===p.user_id).map(line).join('')||'<small>Aucun chantier attribué</small>'}</section>`).join('')||empty('Créez un accès pour attribuer le premier chantier.') }`
  }
  function accountPanel(){
   if(api.demo)return api.exit()
-  dialogForm('Mon compte',`<p>${esc(me.email)}</p><label>Nouveau mot de passe<input name="pass" autocomplete="new-password" type="password" minlength="12" required placeholder="12 caractères minimum"></label>
-   <button id="leave" type="button" class="plain">Se déconnecter</button>`,'Enregistrer le mot de passe',async v=>{await api.password(v.pass);notice('Mot de passe enregistré.')})
+  dialogForm('Mon compte',`<p>${esc(me.email)}</p>${admin?'<small>Google Authenticator sera demandé pour modifier votre mot de passe.</small>':''}
+   <button id="leave" type="button" class="plain">Se déconnecter</button>`,'Modifier mon mot de passe',()=>()=>api.password())
   el('leave').onclick=api.exit
  }
  function osPage(){
@@ -477,7 +603,8 @@ function startUI(api,me){
     if(!checked.length)fail('Sélectionnez au moins un chantier.')
     for(const input of checked){
      const box=input.closest('fieldset')
-     await api.write('chantier',{p_code:input.value,p_nom:box.querySelector('.libelle').value,p_adresse:box.querySelector('.addr').value,p_societe:'CIMENTA CONSTRUCTION'})
+     const id=await api.write('chantier',{p_code:input.value,p_nom:box.querySelector('.libelle').value,p_adresse:box.querySelector('.addr').value,p_societe:'CIMENTA CONSTRUCTION'})
+     await api.write('valideSite',{id})
     }
     await refresh(true);notice('Chantiers ajoutés.')
    })
@@ -490,7 +617,7 @@ function startUI(api,me){
      const seen=new Set(d.chantiers.map(c=>c.code))
      el('preview').innerHTML=list.map(a=>{
       const code=String(a.code||'').match(/^\d{4}-\d{3}(?=-|$)/)?.[0]
-      if(!code||seen.has(code)||a.etape==='perdu')return ''
+      if(!code||seen.has(code)||!['signe','chantier'].includes(a.etape))return ''
       seen.add(code)
       return `<fieldset><label><input type="checkbox" value="${code}"> ${code}</label><input aria-label="Libellé" class="libelle" maxlength="120" value="${esc(a.nom)}"><input aria-label="Adresse" class="addr" maxlength="300" value="${esc(a.lieu)}"></fieldset>`
      }).join('')||'<p>Aucun nouveau chantier.</p>'
@@ -514,21 +641,31 @@ function startUI(api,me){
   createMission()
  }
  function render(){
+  const inboxOpen=screenArea.querySelector('.inbox')?.open
   const previous=screenArea.dataset.view;actions=[];document.body.classList.toggle('office',admin)
   const initials=((me.prenom||'').slice(0,1)+(me.nom||'').slice(0,1)).toUpperCase()
   el('account').innerHTML=control(api.demo?'Changer de rôle':'Mon compte',accountPanel,'profile',`<span class="avatar">${esc(initials)}</span><span>${api.demo?(admin?'Admin':esc(me.prenom)):esc(me.prenom)}</span>${icon('down')}`)
   const icons=['calendar',admin?'check':'clock','file','users']
   screenArea.dataset.view=selected||view
-  screenArea.innerHTML=`<nav class="${admin?'direction':'terrain'}" aria-label="Navigation principale">${tabs.map((t,i)=>(admin&&i===2?control("Créer une mission",prepare,"newMission",icon("add")+"<span>Mission</span>"):"")+control(t,()=>{selected='';view=i;notice('');render();window.scrollTo(0,0)},i===view?'on':'',icon(icons[i])+'<span>'+t+'</span>')).join('')}</nav>
+  screenArea.innerHTML=`<nav class="${admin?'direction':'terrain'}" aria-label="Navigation principale">${tabs.map((t,i)=>(admin&&i===2?control("Créer une mission",prepare,"newMission",icon("add")+"<span>Mission</span>"):"")+control(t,()=>{selected='';expanded=false;view=i;notice('');render();window.scrollTo(0,0)},i===view?'on':'',icon(icons[i])+'<span>'+t+'</span>')).join('')}</nav>
   ${view?'<h1>'+tabs[view]+'</h1>':''}
   <div class="tools filters">${admin&&view!==3?'<select id="chef" aria-label="Chef"><option value="">Tous les chefs</option>'+opts(d.profils.filter(p=>p.role==='chef').map(p=>[p.user_id,person(p.user_id)]),chef)+'</select>':''}
   ${view===1||view===2?'<input id="month" aria-label="Mois" type="month" value="'+month+'">':''}</div>
   ${[planning,hours,reports,rights][view]()}
   <div class="row card"><small id="live">${api.demo?'Démo · Données fictives':api.status()}</small>${btn('Actualiser',()=>refresh(true),'plain')}</div>`
+  document.body.classList.toggle('zoomed',expanded&&!selected&&view===0)
+  if(inboxOpen!==undefined&&screenArea.querySelector('.inbox'))screenArea.querySelector('.inbox').open=inboxOpen
+  const toolbar=screenArea.querySelector('.weekHead .tools:last-child')
+  if(toolbar)toolbar.prepend(el('chef'))
+  const agendaToggle=screenArea.querySelector('.zoom')
+  if(agendaToggle){
+   agendaToggle.setAttribute('aria-expanded',String(expanded))
+   for(const box of screenArea.querySelectorAll('.roster,.scenic'))box.onclick=e=>{if(!e.target.closest('button,a,input,select')&&!selected)zoom()}
+  }
   if(previous!==String(selected||view)){
    screenArea.classList.remove('enter');void screenArea.offsetWidth;screenArea.classList.add('enter')
   }
-  const swipe=screenArea.querySelector('.layout')
+  const swipe=!expanded&&screenArea.querySelector('.layout')
   if(swipe){
    let start
    swipe.ontouchstart=e=>{start=e.touches[0]}
@@ -548,8 +685,32 @@ function startUI(api,me){
    b.onclick=async()=>{b.disabled=true;notice('');try{await run()}catch(e){notice(message(e))}finally{b.disabled=false}}
   }
  }
+ let gesture=null,loading=false
+ const pullStart=e=>{
+  gesture=!loading&&!modal.open&&window.scrollY<=0&&e.touches.length===1&&!e.target.closest('input,textarea,select,dialog')?e.touches[0]:null
+ }
+ const pullMove=e=>{
+  if(!gesture)return
+  const pos=e.touches[0],distance=pos.clientY-gesture.clientY
+  if(e.touches.length!==1||distance<0||Math.abs(pos.clientX-gesture.clientX)>30){pullCancel();return}
+  if(distance<10)return
+  if(e.cancelable)e.preventDefault()
+  const hint=el('pullHint')
+  hint.hidden=false;hint.dataset.ready=distance>=82?'yes':'no'
+  hint.textContent=distance>=82?'Relâchez pour actualiser':'Tirez pour actualiser'
+ }
+ const pullCancel=()=>{gesture=null;if(!loading&&el('pullHint'))el('pullHint').hidden=true}
+ const pullEnd=async()=>{
+  const hint=el('pullHint')
+  if(!gesture||hint.hidden||hint.dataset.ready!=='yes'){pullCancel();return}
+  loading=true;gesture=null;hint.textContent='Actualisation…'
+  try{await refresh(true)}finally{loading=false;hint.hidden=true}
+ }
+ const hint=document.createElement('div');hint.id='pullHint';hint.hidden=true;hint.setAttribute('role','status');document.body.append(hint)
+ const pulls={touchstart:pullStart,touchmove:pullMove,touchcancel:pullCancel,touchend:pullEnd}
+ for(const [event,fn] of Object.entries(pulls))document.addEventListener(event,fn,{passive:event!=='touchmove'})
  const resized=()=>{if(d&&!modal.open)render()}
  large.addEventListener('change',resized)
  refresh()
- return {refresh,stop(){large.removeEventListener('change',resized);document.body.classList.remove('office');stopped=true;serial++;d=null;modal.close();screenArea.replaceChildren();el('account').replaceChildren()}}
+ return {refresh,stop(){hint.remove();for(const [event,fn] of Object.entries(pulls))document.removeEventListener(event,fn);document.removeEventListener('keydown',escapeAgenda);document.body.classList.remove('zoomed');large.removeEventListener('change',resized);document.body.classList.remove('office');stopped=true;serial++;d=null;modal.close();screenArea.replaceChildren();el('account').replaceChildren()}}
 }

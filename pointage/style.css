@@ -341,3 +341,122 @@ body:has(.login){min-height:100svh;padding-bottom:24px}
  .office .filters{margin:0 0 12px!important}
 }
 @media(max-width:390px){.quicklink>svg:first-child{display:none}.sections button{padding:7px!important}}
+
+/* Agenda et justificatifs */
+.zoom,.scenic .zoom{display:inline-flex;align-items:center;gap:8px;font-size:14px;padding:10px 14px;border:1px solid #1112;background:#fff;color:#111;border-radius:22px}
+.scenic .zoom{margin-bottom:10px}
+.scenic,.roster{cursor:pointer}
+.week button.busy,.monthGrid button.busy,.roster>button.busy,.week button.busy:hover:not(.on){color:#fff;background:#b61e30}
+.week button.busy.on,.monthGrid button.busy.on,.roster>button.busy.chosen{background:#a20d21;color:white;box-shadow:inset 0 0 0 2px white,inset 0 0 0 3px #a20d21}
+.roster>button.busy:after,.monthGrid button.busy:after{content:' •'}
+.monthGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;margin-top:16px}
+.monthGrid span{font-size:11px;padding:4px}
+.monthGrid button{min-height:42px;padding:0;border:0;border-radius:12px;background:#111b;color:white;font-size:15px}
+.monthGrid button.on{background:white;color:#111}
+body.zoomed .scenic h1{font-size:26px;margin:6px 0}
+.approved summary{cursor:pointer;font-size:15px;font-weight:500}
+.expenses article{border-top:1px solid #1112;padding-top:14px;margin-top:14px;overflow-wrap:anywhere}
+.expenses .tools{flex-wrap:wrap;margin-top:8px}
+#receipt{width:100%;font-size:14px}
+#gridLabel[hidden],#gridInfo[hidden],#otherMode[hidden]{display:none}
+#link{display:block;text-decoration:underline;text-underline-offset:4px;margin:6px auto}
+@media(min-width:960px){
+ body.office.zoomed{padding:24px 3vw;max-width:none}
+ body.office.zoomed header,body.office.zoomed nav.direction,.zoomed .desk>:not(.roster):not(.row),.zoomed .desk>.row:first-child h1,.zoomed .desk .todayLabel{display:none}
+ .zoomed .roster>div,.zoomed .roster>b{min-height:140px;padding:14px}
+ .zoomed .roster .block span{white-space:normal;overflow-wrap:anywhere}
+ .zoomed .roster>button{padding:19px 6px;font-size:15px}
+}
+@media(prefers-reduced-motion:no-preference){.zoomed .roster,.monthGrid{animation:openAgenda .2s ease-out}@keyframes openAgenda{from{opacity:.6;transform:translateY(-5px)}}}
+#qr{display:block;width:min(220px,100%);height:auto;margin:15px auto}
+#assistMission{padding:12px 14px;border:1px solid #ddd;border-radius:14px;background:#f9f9f7}
+#assistMission summary{cursor:pointer;font-size:15px;font-weight:500}
+#assistMission textarea{background:#fff}
+#assistMission button{margin:8px 0}
+#assistMission small{line-height:1.55}
+#rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:7px;list-style:none;padding:0;color:#656565;font-size:12px}
+#rules .met{color:#111;font-weight:500}
+#newPassword button:disabled{opacity:.42}
+.removeAccess{color:#a20d21}
+body.office.zoomed .desk .row .tools .create{display:flex}
+@media(min-width:960px){
+ body.office{max-width:none;padding:0 clamp(28px,4vw,86px) 36px;background:#f9f9f7;font-variant-numeric:tabular-nums}
+ body.office header{height:80px;margin:0 0 34px;border-bottom:1px solid #dcdcd7;justify-content:space-between}
+ body.office header img{position:static;width:136px}
+ body.office nav.direction{position:absolute;top:0;bottom:auto;left:50%;transform:translateX(-50%);flex-direction:row;align-items:stretch;justify-content:center;gap:26px;width:auto;height:80px;border:0;padding:0;background:transparent;box-shadow:none;border-radius:0;backdrop-filter:none}
+ body.office nav.direction button{display:flex;flex-direction:row;flex:none;gap:8px;align-items:center;padding:0 3px;margin:0;color:#60605e;border:0;border-bottom:2px solid transparent;border-radius:0;font-size:13px;font-weight:400;background:none}
+ body.office nav.direction svg{width:17px;height:17px}
+ body.office nav.direction button.on{color:#111;border-color:#111;font-weight:500}
+ body.office nav.direction button:hover{background:none;color:#111}
+ body.office nav.direction button.newMission{display:none}
+ body.office.zoomed nav.direction,body.office.zoomed header{display:none}
+ body.office.zoomed .desk .lead h1{display:block}
+ body.office main{max-width:1640px;margin:auto}
+ body.office .paper,body.office .card,body.office .quicklink,body.office .roster{border-radius:10px;box-shadow:none}
+ body.office .desk .row .tools .create{display:flex;padding-inline:20px}
+ .desk .tools button,.desk #chef,.office main button:not(.block,.metric,.quicklink,.vacant,.roster>button){border-radius:8px}
+ .office .desk .lead h1{font-size:clamp(30px,2.7vw,42px);line-height:1.2;font-weight:400;letter-spacing:-.05em}
+ .office .desk .todayLabel{font-size:11px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:9px}
+ .office .desk .metrics{background:#151515;display:grid;grid-template-columns:repeat(4,1fr);padding:24px 0;margin:26px 0 36px;border-radius:11px;gap:0}
+ .office .desk .metrics .metric{background:none;color:white;border:0;border-left:1px solid #ffffff30;border-radius:0;padding:0 clamp(16px,2vw,40px);box-shadow:none}
+ .office .desk .metrics .metric:first-child{border:0}
+ .office .desk .metrics .metric small{display:flex;color:#cececa;font-size:12px}
+ .office .desk .metrics .metric svg{transform:rotate(-45deg);transition:transform .18s}
+ .office .desk .metrics .metric:hover svg{transform:translate(2px,-2px) rotate(-45deg)}
+ .office .desk .metrics .metric strong{display:block;font-weight:400;letter-spacing:-.04em;margin-top:8px;font-size:clamp(23px,2.15vw,36px);line-height:1.25}
+ .office .desk .metrics .metric:last-child strong{font-size:clamp(17px,1.42vw,24px);letter-spacing:-.02em;line-height:1.85}
+ .desk .weekHead .tools{gap:7px;align-items:center}
+ .desk .weekHead h2{margin-left:10px;font-size:20px;letter-spacing:-.035em;font-weight:400}
+ .desk .weekHead .tools button,.desk .weekHead #chef{background:#fff;font-size:13px;min-height:38px;height:38px;padding:0 13px;border:1px solid #dcdcd7}
+ .desk .weekHead #chef{width:auto;max-width:215px;margin:0}
+ .desk .weekHead .tools:first-child button{width:37px;padding:0}
+ .office .desk .roster{margin:16px 0 24px;grid-template-columns:minmax(135px,1.23fr) repeat(7,minmax(0,1fr));border:1px solid #deded9}
+ .office .desk .roster>button,.office .desk .roster>small{background:#f2f2ef;color:#52524f;text-align:center;padding:14px 0;border-radius:0;height:65px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;box-shadow:none}
+ .office .desk .roster>small{text-align:left;padding-left:18px}
+ .office .desk .roster>button strong{display:inline-grid;place-items:center;min-width:32px;height:32px;font-size:17px;letter-spacing:-.025em;font-weight:500;margin-left:4px}
+ .office .desk .roster>button.busy{color:#b31b2c}
+ .office .desk .roster>button.busy:after{content:none}
+ .office .desk .roster>button.chosen strong{border-radius:50%;color:white;background:#111}
+ .office .desk .roster>button.chosen.busy strong{background:#b31b2c}
+ .office .desk .roster>button:hover{background:#e8e8e4}
+ .desk .roster>b{display:flex;align-items:flex-start;flex-direction:column;justify-content:center;gap:8px;overflow-wrap:anywhere;padding:16px;font-weight:500}
+ .desk .roster>b i{display:grid;place-items:center;width:34px;height:34px;background:#f1f1ed;border-radius:50%;font-weight:500;font-size:11px;font-style:normal}
+ .desk .roster>div{padding:7px;min-height:118px}
+ .desk .roster .block{border-radius:5px;border-left:2px solid #333;background:#f2f2ef;padding:9px 10px}
+ .desk .roster .block.brouillon{background:#fff;border:1px dashed #aaa}
+ .desk .roster .block:hover{background:#e9e9e5}
+ .desk .roster .block span{white-space:normal;line-height:1.35}
+ .desk .roster .vacant{opacity:.5}
+ .desk .roster .vacant:hover{opacity:1}
+ .desk .startTeam{grid-column:1/-1;text-align:center;padding:36px 16px;cursor:default}
+ .startTeam p{font-size:13px;color:#666;margin:10px 0 18px}
+ .office .desk .shortcuts{margin:0 0 16px;gap:12px}
+ .office .desk .quicklink{padding:14px;font-weight:400;font-size:13px}
+ .office .desk .quicklink>svg:first-child{background:none;padding:4px;width:28px;height:28px}
+ .office .desk .welcome{display:none}
+ .office .desk .paper h2{font-weight:400;font-size:18px}
+ .office .desk .approved{margin:14px 0}
+ .office .desk .below{gap:14px}
+ .office .desk .below .paper{margin:0}
+}
+@media(min-width:960px){
+ body.office:has(.desk) #screen>.filters{display:none!important}
+ body.office nav.direction button:not(.newMission){border-radius:0}
+ body.office .desk .weekHead .tools .zoom{gap:7px}
+ body.office.zoomed .desk .lead{margin-bottom:20px}
+ body.office.zoomed .desk .roster{min-height:calc(100dvh - 200px);grid-template-rows:65px;grid-auto-rows:minmax(125px,1fr)}
+ body.office .desk .roster .startTeam{min-height:205px}
+}
+#googleSign{display:flex;justify-content:center;min-height:40px;margin:17px auto 10px;font-size:13px}
+html:has(#screen nav){overscroll-behavior-y:contain}
+#pullHint:not([hidden]){position:fixed;top:max(env(safe-area-inset-top),12px);left:50%;transform:translateX(-50%);z-index:90;pointer-events:none;background:#111;color:#fff;white-space:nowrap;font-size:13px;border-radius:22px;padding:12px 20px;box-shadow:0 6px 20px #1112}
+.inbox{background:#fff;border:1px solid #deded9;border-radius:14px;padding:14px 16px;margin:0 0 16px;font-size:14px}
+.inbox summary{font-weight:500;cursor:pointer}
+.inboxItem{display:flex;width:100%;margin-top:12px;padding:12px 0 0;border:0;border-top:1px solid #1112;align-items:center;text-align:left;justify-content:space-between;font-size:13px;gap:14px;overflow-wrap:anywhere;border-radius:0}
+.inboxItem small{display:block;color:#656565;margin-top:3px}
+.inboxItem b{flex:none;font-weight:500;font-size:12px}
+.inboxItem svg{vertical-align:middle;width:14px}
+.actions .wide{margin:8px 0 0}
+.actions .removeAccess{margin-top:12px}
+@media(min-width:960px){.desk .inbox{margin:-18px 0 21px;padding:12px 18px;font-size:13px;border-radius:9px}.desk .inbox[open]{max-height:270px;overflow:auto}}
+@media(max-width:959px){.inbox[open]{max-height:32dvh;overflow:auto}.focuscols{display:flex;flex-direction:column}.focuscols>div{display:contents}.focuscols .cover{order:-3}.focuscols .payline{order:-2}.focuscols .actions{order:-1}.focuscols .actions .wide{min-height:46px}}

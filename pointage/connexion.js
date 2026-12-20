@@ -76,8 +76,8 @@ function login(){
  <label>Adresse e-mail<input name="email" type="email" autocomplete="username" value="${direction?'contact@cimenta.fr':''}" placeholder="prenom@entreprise.fr" required></label>
  <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
  <button class="primary wide">Se connecter</button></form>
- <button class="plain" id="link">Choisir ou réinitialiser mon mot de passe</button>
- <button class="wide" id="google" hidden disabled>Continuer avec Google</button>
+ <button class="plain" id="link">Mot de passe oublié ?</button>
+ <small>Première connexion ? Utilisez ce lien pour choisir votre mot de passe.</small><div id="googleSign"></div>
  <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, connectez-vous par e-mail ou avec le compte Google correspondant à votre invitation.</p></details>`)
  if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
  handle('emailForm',async form=>{
@@ -99,17 +99,42 @@ function login(){
   })
   handle('back',login)
  })
- const google=el('google')
- fetch(endpoint+'/auth/v1/settings',{headers:{apikey:publicKey},cache:'no-store'}).then(r=>r.json()).then(cfg=>{
-  if(cfg.external?.google){google.hidden=false;google.disabled=false;google.textContent='Continuer avec Google'}
- }).catch(()=>{})
- handle('google',()=>unwrap(auth.signInWithOAuth({provider:'google',options:{redirectTo:callback,queryParams:{prompt:'select_account'}}})))
+ googleButton(el('googleSign')).catch(()=>{if(el('googleSign'))el('googleSign').textContent='Google indisponible. Utilisez votre adresse invitée.'})
 }
-const tables={profils:'user_id',chantiers:'id',societes:'id',habilitations:'id',tarifs:'habilitation_id,unite',planning:'id',declarations:'id',validations:'declaration_id',recap_lignes:'declaration_id',factures:'id',chantier_societes:'chantier_id,societe_id'}
+let googleReady
+async function googleButton(box){
+ if(!googleReady)googleReady=new Promise((resolve,reject)=>{
+  const script=document.createElement('script')
+  script.src='https://accounts.google.com/gsi/client?hl=fr'
+  script.async=true;script.onload=resolve;script.onerror=reject;document.head.append(script)
+ })
+ await googleReady
+ const nonce=crypto.randomUUID()+crypto.randomUUID()
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(nonce))
+ if(!box.isConnected)return
+ const id=window.google.accounts.id
+ id.initialize({
+  client_id:'904955611439-ccutt498u71aega8rnm6bq2dcphr40gl.apps.googleusercontent.com',
+  nonce:Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join(''),
+  auto_select:false,ux_mode:'popup',context:'signin',
+  callback:async response=>{
+   if(!box.isConnected||!response.credential)return
+   try{
+    await unwrap(auth.signInWithIdToken({provider:'google',token:response.credential,nonce}))
+    choosePassword=false
+    await enter()
+   }catch{
+    if(el('authError'))el('authError').textContent='Connexion Google refusée. Utilisez l’adresse exacte de votre invitation active.'
+   }
+  }
+ })
+ id.renderButton(box,{type:'standard',size:'large',theme:'outline',text:'continue_with',locale:'fr',shape:'rectangular',width:Math.min(390,box.clientWidth)})
+}
+const tables={frais:'id',profils:'user_id',chantiers:'id',societes:'id',habilitations:'id',tarifs:'habilitation_id,unite',planning:'id',declarations:'id',validations:'declaration_id',recap_lignes:'declaration_id',factures:'id',chantier_societes:'chantier_id,societe_id'}
 async function readAll(name){
  const rows=[]
  for(;;){
-  let q=client.from(name).select('*',{count:'exact'})
+  let q=client.from(name).select(name==='frais'?'id,planning_id,chef_id,libelle,montant,etat,cree':'*',{count:'exact'})
   for(const field of (tables[name]||'id').split(','))q=q.order(field)
   const {data,error,count}=await q.range(rows.length,rows.length+499)
   if(error)throw error
@@ -120,12 +145,20 @@ async function readAll(name){
 }
 function adapter(me){
  return {
-  async password(value){await unwrap(auth.updateUser({password:value}))},
+  async notify(id,version,etat){
+   const {session}=await unwrap(auth.getSession())
+   const r=await fetch('/api/avis-mission',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({id,version,etat}),redirect:'error',signal:AbortSignal.timeout(12000)})
+   return r.status===204
+  },
+  async password(){
+   quit();choosePassword=true
+   try{await enter()}catch{login();el('authError').textContent='Reconnectez-vous pour modifier le mot de passe.'}
+  },
   exit:logout,status:()=>live?'Synchronisation active':'Actualisation périodique',
   async load(){
    const data={}
    await Promise.all(Object.keys(tables).filter(t=>t!=='chantier_societes'||me.role==='admin').map(async t=>{data[t]=await readAll(t)}))
-   if(me.role==='admin'){data.modeles=await readAll('modeles');data.os=[]
+   if(me.role==='admin'){data.grille=await readAll('grille_jour');data.modeles=await readAll('modeles');data.os=[]
     for(let i=0;;i+=500){
      const rows=await unwrap(client.rpc('bilan_os').order('cle').range(i,i+499))
      data.os.push(...rows)
@@ -137,12 +170,29 @@ function adapter(me){
    const file=await unwrap(client.storage.from('pointage-documents').download(path))
    saveFile(file,path.split('/').pop())
   },
+  async receipt(id){
+   const {piece}=await unwrap(client.from('frais').select('piece').eq('id',id).single())
+   const [header,data]=piece.split(',')
+   const type=header.slice(5,-7),ext={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/heic':'heic'}[type]
+   if(!ext)fail('Format non reconnu.')
+   saveFile(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type}),'Justificatif-'+id+'.'+ext)
+  },
   async write(op,v){
+   if(op==='frais'&&me.role==='chef'){
+    const r=await client.from('frais').insert(v).select('id').single()
+    if(r.error?.code==='23505')fail('Ce justificatif a déjà été transmis.')
+    if(r.error)fail('Envoi non confirmé. Vérifiez la mission avant de réessayer.')
+    return r.data
+   }
+   if(op==='suiviFrais'&&me.role==='admin')return unwrap(client.from('frais').update({etat:v.to}).eq('id',v.id).eq('etat',v.from).select('id').single())
+   if(op==='valideSite'&&me.role==='admin')return unwrap(client.from('chantiers').update({valide:true}).eq('id',v.id).select('id').single())
+
    if(op==='inviter'&&me.role==='admin'){
     const {data,error}=await client.functions.invoke('acces-terrain',{body:v})
     if(error||!data?.url?.startsWith('https://cimenta.fr/pointage/#activation='))fail(error?.context?.status===409?'Adresse déjà utilisée. Vérifiez la liste des accès.':'Invitation non confirmée. Actualisez la liste avant de réessayer.')
     return data.url
    }
+   if(op==='supprimer'&&me.role==='admin')return unwrap(client.rpc('supprimer_acces',{p_chef:v.id}))
    if(op==='compte'&&me.role==='admin')return unwrap(client.from('profils').update({actif:v.actif}).eq('user_id',v.id).eq('role','chef').eq('actif',!v.actif).select('user_id').single())
    if(op==='chantier'&&me.role==='admin')return unwrap(client.rpc('ouvrir_chantier',v))
    if(op==='modele'&&me.role==='admin')return unwrap(client.from('modeles').insert(v).select('id').single())
@@ -182,7 +232,7 @@ function adapter(me){
      return await unwrap(table().update({actif:true}).eq('id',id).is('revoque_le',null).select('id').single())
     }catch{fail('Activation non confirmée. Actualisez et contrôlez l’affectation avant de recommencer.')}
    }
-   if(!['planning_marquer','planning_publier','rapprocher','valider','retourner','corriger_ligne'].includes(op))fail('Action inconnue.')
+   if(!['decider','planning_marquer','planning_publier','rapprocher','valider','retourner','corriger_ligne'].includes(op))fail('Action inconnue.')
    const result=await unwrap(client.rpc(op,v))
    if(op==='planning_publier'&&result!==v.p_ids.length)fail('Planning modifié. Actualisez avant de continuer.')
    return result
@@ -190,17 +240,58 @@ function adapter(me){
  }
 }
 let choosePassword=false
-function passwordPage(){
- authPage('Choisir mon mot de passe',`<p>Ce mot de passe servira sur Mac et sur téléphone.</p>
- <form id="newPassword"><label>Mot de passe personnel<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
- <small>12 caractères minimum.</small><button class="primary wide">Enregistrer et continuer</button></form>
- <button id="skip" class="plain">Passer cette étape</button>`)
- handle('newPassword',async f=>{
-  await unwrap(auth.updateUser({password:f.get('password')}))
-  choosePassword=false
-  await enter()
- })
- handle('skip',async()=>{choosePassword=false;await enter()})
+const rules=[
+ ['6 caractères minimum',s=>Array.from(s).length>=6],
+ ['Une majuscule',s=>/\p{Lu}/u.test(s)],
+ ['Un chiffre',s=>/[0-9]/.test(s)],
+ ['Un caractère spécial',s=>/[^\p{L}\p{N}\s]/u.test(s)]
+]
+function checkPassword(value){
+ if(!rules.every(([,ok])=>ok(value)))fail('Vérifiez les quatre conditions du mot de passe.')
+}
+async function passwordPage(me){
+ const admin=me.role==='admin'
+ const cancel=()=>{choosePassword=false;return enter()}
+ const back='<button id="skip" class="plain">Retour à mon espace</button>'
+ if(admin){
+  const factors=await unwrap(auth.mfa.listFactors())
+  const verified=factors.totp.find(x=>x.status==='verified')
+  if(verified)return show(verified)
+  authPage('Google Authenticator','<p>Associez votre téléphone pour protéger les changements de mot de passe administrateur.</p><button id="setup" class="primary wide">Afficher mon QR code</button>'+back)
+  handle('skip',cancel)
+  handle('setup',async()=>{
+   const factor=await unwrap(auth.mfa.enroll({factorType:'totp',friendlyName:'Pointage '+Date.now(),issuer:'CIMENTA CONSTRUCTION'}))
+   show(factor,factor.totp.qr_code)
+  })
+ }else show()
+ function show(factor,qr){
+  authPage('Choisir mon mot de passe',`${qr?'<p>Scannez ce QR code dans Google Authenticator. Gardez-le confidentiel.</p><img id="qr" alt="Association Google Authenticator">':''}
+   <form id="newPassword"><label>Nouveau mot de passe<input type="password" name="password" aria-describedby="rules" minlength="6" required autocomplete="new-password"></label>
+   <ul id="rules" aria-live="polite"></ul>
+   ${admin?'<label>Google Authenticator<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Code à 6 chiffres" autocomplete="one-time-code" required></label>':''}
+   <button class="primary wide">Enregistrer et continuer</button></form>${back}`)
+  const input=el('newPassword').elements.password
+  const validate=()=>{
+   el('rules').innerHTML=rules.map(([label,ok])=>'<li class="'+(ok(input.value)?'met':'')+'">'+(ok(input.value)?'✓ ':'○ ')+label+'</li>').join('')
+   el('newPassword').querySelector('button').disabled=!rules.every(([,ok])=>ok(input.value))
+  }
+  input.oninput=input.onchange=validate
+  validate()
+  if(qr)el('qr').src=qr
+  handle('skip',cancel)
+  handle('newPassword',async f=>{
+   const value=f.get('password')
+   checkPassword(value)
+   if(admin){
+    const {error}=await auth.mfa.challengeAndVerify({factorId:factor.id,code:f.get('code')})
+    if(error)fail('Code non validé. Vérifiez le compte dans Google Authenticator et utilisez un nouveau code.')
+    el('qr')?.remove()
+   }
+   const {error}=await auth.updateUser({password:value})
+   if(error)fail(error.code==='same_password'?'Choisissez un mot de passe différent.':'Modification impossible. Vérifiez le mot de passe ou reconnectez-vous.')
+   choosePassword=false;await enter();notice('Mot de passe enregistré.')
+  })
+ }
 }
 async function enter(){
  const {session}=await unwrap(auth.getSession())
@@ -213,7 +304,7 @@ async function enter(){
   handle('again',logout);return
  }
  if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
- if(choosePassword)return passwordPage()
+ if(choosePassword)return passwordPage(me)
  ui=startUI(adapter(me),me)
  const invalidate=()=>{clearTimeout(debounce);debounce=setTimeout(()=>ui?.refresh(),350)}
  channel=client.channel('pointage-'+me.user_id)
@@ -222,7 +313,7 @@ async function enter(){
  interval=setInterval(()=>{if(!document.hidden)ui?.refresh()},60000)
 }
 document.addEventListener('visibilitychange',()=>{
- if(ui){screenArea.hidden=true;if(document.hidden)modal.close();else ui.refresh(true).finally(()=>{screenArea.hidden=document.hidden})}
+ if(ui){screenArea.hidden=true;if(document.hidden){if(!el('receipt'))modal.close()}else ui.refresh(!el('receipt')).finally(()=>{screenArea.hidden=document.hidden})}
 })
 auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'){quit();login()}})
 function networkState(){
@@ -267,7 +358,7 @@ async function init(){
   if(error)fail('Connexion interrompue. Recommencez dans Safari ou Chrome et ouvrez le dernier lien dans le même navigateur sur cet appareil.')
   choosePassword=!data.session?.provider_token
  }
- else if(params.has('token_hash')&&['invite','email','magiclink'].includes(params.get('type'))){
+ else if(params.has('token_hash')&&['invite','email','magiclink','recovery'].includes(params.get('type'))){
   const token_hash=params.get('token_hash'),type=params.get('type')
   authPage('Accès personnel','<button class="primary wide" id="accept">Confirmer ma connexion</button>')
   handle('accept',async()=>{await unwrap(auth.verifyOtp({token_hash,type}));choosePassword=true;await enter()});return
