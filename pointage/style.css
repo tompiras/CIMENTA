@@ -255,3 +255,23 @@ progress.track::-webkit-progress-value{background:#111;border-radius:20px}
 #install ol{padding-left:20px}
 #install li{margin:8px 0}
 @media(max-width:600px){input,select,textarea{font-size:16px}.login{margin:15px auto;padding-top:136px}.login:before{height:116px}}
+
+/* Espace de connexion */
+body:has(.login){min-height:100svh;padding-bottom:24px}
+.login{background:transparent;border:none;border-radius:0;padding:16px 8px;max-width:400px;margin:5vh auto}
+.login:before{display:none}
+.login .eyebrow{font-size:10px;letter-spacing:.18em;color:#686862}
+.login h1{font-size:clamp(31px,3vw,42px);line-height:1.13;font-weight:400;margin:10px 0 25px}
+.login input,.login .wide{height:51px;border-radius:14px}
+.login input,#google{background:white;border:1px solid #deded9}
+.login #link{display:block;color:#444;margin:-6px auto 10px;font-size:13px;text-decoration:underline;text-underline-offset:4px}
+#google:not([hidden]){display:flex;align-items:center;justify-content:center;gap:12px}
+#google:before{content:'G';font:bold 20px Arial}
+.login #authError:not(:empty){border-left:3px solid;padding-left:12px}
+@media(min-width:900px){
+ body:has(.login){margin:0;max-width:none;padding:0 6vw 0 56vw;display:grid;grid-template-rows:88px 1fr}
+ body:has(.login):before{content:'';position:fixed;inset:18px 50% 18px 18px;border-radius:25px;background:linear-gradient(0deg,#0009,transparent 50%),url(architecture.webp) center/cover;filter:grayscale(1)}
+ body:has(.login):after{content:'CIMENTA   /   TERRAIN';position:fixed;left:5vw;bottom:7vh;letter-spacing:.23em;font-size:12px;color:white}
+ body:has(.login) main{align-self:center;padding-bottom:7vh}
+ .login{margin:0 auto}
+}

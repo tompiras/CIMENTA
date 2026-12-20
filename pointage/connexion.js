@@ -2,6 +2,7 @@
 const endpoint='https://ajvoeinomhjsmwrebeqn.supabase.co'
 const publicKey='sb_publishable_X5_R9irbl-nX3s4vGTJ60g_Dek6HCIj'
 const callback=location.origin+location.pathname
+const direction=new URLSearchParams(location.search).has('admin')
 // Seule la preuve PKCE temporaire peut passer entre onglets. La session reste dans l’onglet.
 const proofKey=k=>k.startsWith('pointage-session-')&&k.endsWith('-code-verifier')
 const tabStorage={
@@ -65,17 +66,17 @@ function handle(id,fn){
   e.preventDefault();const button=node.querySelector('button')||node
   button.disabled=true;el('authError').textContent=''
   try{await fn(new FormData(node.tagName==='FORM'?node:undefined))}
-  catch(e){if(el('authError'))el('authError').textContent=e.friendly||(e.status===429?'Trop de demandes. Réessayez plus tard, sans redemander plusieurs liens.':e.code==='invalid_credentials'?'Adresse ou mot de passe incorrect. Vous pouvez demander un lien par e-mail.':'Connexion impossible. Vérifiez votre accès et le code utilisé.')}
+  catch(e){if(el('authError'))el('authError').textContent=e.friendly||(e.status===429?'Trop de demandes. Réessayez plus tard, sans redemander plusieurs liens.':e.code==='invalid_credentials'?'Adresse ou mot de passe incorrect. Vous pouvez demander un lien par e-mail.':'Connexion impossible. Vérifiez votre compte ou demandez un nouveau lien.')}
   finally{button.disabled=false}
  }
 }
 function login(){
  screenArea.hidden=false
- authPage('Connexion',`<p>Accès réservé aux personnes invitées.</p><form id="emailForm">
- <label>Adresse e-mail<input name="email" type="email" autocomplete="email" placeholder="prenom@entreprise.fr" required></label>
+ authPage(direction?'Espace admin':'Connexion',`<form id="emailForm">
+ <label>Adresse e-mail<input name="email" type="email" autocomplete="username" value="${direction?'contact@cimenta.fr':''}" placeholder="prenom@entreprise.fr" required></label>
  <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
  <button class="primary wide">Se connecter</button></form>
- <button class="plain" id="link">Recevoir un lien par e-mail</button>
+ <button class="plain" id="link">Choisir ou réinitialiser mon mot de passe</button>
  <button class="wide" id="google" hidden disabled>Continuer avec Google</button>
  <details id="install"><summary>Installer sur mon iPhone</summary><ol><li>Dans Safari, touchez Partager.</li><li>Choisissez « Sur l’écran d’accueil ».</li><li>Activez « Ouvrir comme app web » si proposé, puis touchez Ajouter.</li></ol><p>Activez votre compte avec le lien reçu par e-mail. Depuis l’icône, connectez-vous par e-mail ou avec le compte Google correspondant à votre invitation.</p></details>`)
  if(navigator.standalone || matchMedia('(display-mode: standalone)').matches)el('install').remove()
@@ -89,7 +90,7 @@ function login(){
   if(!input.reportValidity())return
   const email=input.value.trim()
   await unwrap(auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:callback}}))
-  authPage('Vos e-mails',`<p>Ouvrez uniquement le dernier lien reçu dans ce même navigateur. Si votre messagerie ouvre son propre navigateur, copiez le lien et collez-le dans cet onglet.</p>
+  authPage('Consultez vos e-mails',`<p>Pour choisir votre mot de passe, ouvrez uniquement le dernier lien reçu dans ce même navigateur. Si votre messagerie ouvre son propre navigateur, copiez le lien et collez-le dans cet onglet.</p>
    <details><summary>J’ai reçu un code par e-mail</summary><form id="mailCode"><label>Code reçu par e-mail<input name="otp" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" required></label><button class="primary wide">Continuer</button></form></details>
    <button id="back" class="plain">Changer d’adresse</button>`)
   handle('mailCode',async f=>{
@@ -104,33 +105,12 @@ function login(){
  }).catch(()=>{})
  handle('google',()=>unwrap(auth.signInWithOAuth({provider:'google',options:{redirectTo:callback,queryParams:{prompt:'select_account'}}})))
 }
-async function secondFactor(){
- const factors=await unwrap(auth.mfa.listFactors())
- const verified=factors.totp.filter(x=>x.status==='verified')
- let factor=verified[0]
- if(!factor){
-  authPage('Configurer le code','<p>Associez votre application d’authentification pour sécuriser votre accès.</p><button id="setup" class="wide primary">Afficher mon QR code</button>')
-  handle('setup',async()=>{
-   factor=await unwrap(auth.mfa.enroll({factorType:'totp',friendlyName:'Pointage '+Date.now(),issuer:'CIMENTA CONSTRUCTION'}))
-   codeForm(factor.totp.qr_code)
-  })
- }else codeForm()
- function codeForm(qr){
-  authPage('Code de sécurité',`${qr?'<p>Scannez ce QR code avec votre application d’authentification.</p><img id="qr" alt="Configuration du second facteur">':''}
-   <form id="codeForm"><label>Code à six chiffres<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label><button class="primary wide">Vérifier</button></form>`)
-  if(qr)el('qr').src=qr
-  handle('codeForm',async f=>{
-   await unwrap(auth.mfa.challengeAndVerify({factorId:factor.id,code:f.get('code')}))
-   await enter()
-  })
- }
-}
 const tables={profils:'user_id',chantiers:'id',societes:'id',habilitations:'id',tarifs:'habilitation_id,unite',planning:'id',declarations:'id',validations:'declaration_id',recap_lignes:'declaration_id',factures:'id',chantier_societes:'chantier_id,societe_id'}
 async function readAll(name){
  const rows=[]
  for(;;){
   let q=client.from(name).select('*',{count:'exact'})
-  for(const field of tables[name].split(','))q=q.order(field)
+  for(const field of (tables[name]||'id').split(','))q=q.order(field)
   const {data,error,count}=await q.range(rows.length,rows.length+499)
   if(error)throw error
   rows.push(...data)
@@ -140,10 +120,12 @@ async function readAll(name){
 }
 function adapter(me){
  return {
+  async password(value){await unwrap(auth.updateUser({password:value}))},
   exit:logout,status:()=>live?'Synchronisation active':'Actualisation périodique',
   async load(){
    const data={}
    await Promise.all(Object.keys(tables).filter(t=>t!=='chantier_societes'||me.role==='admin').map(async t=>{data[t]=await readAll(t)}))
+   if(me.role==='admin')data.modeles=await readAll('modeles')
    return data
   },
   async document(path){
@@ -151,6 +133,15 @@ function adapter(me){
    saveFile(file,path.split('/').pop())
   },
   async write(op,v){
+   if(op==='inviter'&&me.role==='admin'){
+    const {data,error}=await client.functions.invoke('acces-terrain',{body:v})
+    if(error||!data?.url?.startsWith('https://cimenta.fr/pointage/#activation='))fail(error?.context?.status===409?'Adresse déjà utilisée. Vérifiez la liste des accès.':'Invitation non confirmée. Actualisez la liste avant de réessayer.')
+    return data.url
+   }
+   if(op==='compte'&&me.role==='admin')return unwrap(client.from('profils').update({actif:v.actif}).eq('user_id',v.id).eq('role','chef').eq('actif',!v.actif).select('user_id').single())
+   if(op==='chantier'&&me.role==='admin')return unwrap(client.rpc('ouvrir_chantier',v))
+   if(op==='modele'&&me.role==='admin')return unwrap(client.from('modeles').insert(v).select('id').single())
+   if(op==='oublier'&&me.role==='admin')return unwrap(client.from('modeles').delete().eq('id',v.id).select('id').single())
    if(op==='mission'){
     if(me.role!=='admin')fail('Accès réservé à la direction.')
     const id=crypto.randomUUID(),documents=[],store=client.storage.from('pointage-documents')
@@ -195,10 +186,10 @@ function adapter(me){
 }
 let choosePassword=false
 function passwordPage(){
- authPage('Votre mot de passe',`<p>Utilisez-le pour vous connecter depuis l’icône Pointage de votre iPhone.</p>
+ authPage('Choisir mon mot de passe',`<p>Ce mot de passe servira sur Mac et sur téléphone.</p>
  <form id="newPassword"><label>Mot de passe personnel<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
  <small>12 caractères minimum.</small><button class="primary wide">Enregistrer et continuer</button></form>
- <button id="skip" class="plain">Continuer avec le lien par e-mail</button>`)
+ <button id="skip" class="plain">Passer cette étape</button>`)
  handle('newPassword',async f=>{
   await unwrap(auth.updateUser({password:f.get('password')}))
   choosePassword=false
@@ -211,13 +202,13 @@ async function enter(){
  if(!session)return login()
  el('account').innerHTML='<button class="plain" id="logout">Quitter</button>'
  el('logout').onclick=logout
- if(session.user.email?.trim().toLowerCase()==='contact@cimenta.fr'){
-  const {currentLevel}=await unwrap(auth.mfa.getAuthenticatorAssuranceLevel())
-  if(currentLevel!=='aal2')return secondFactor()
+ const me=await unwrap(client.from('profils').select('*').eq('user_id',session.user.id).maybeSingle())
+ if(!me){
+  authPage('Accès fermé','<p>Contactez la direction ou reconnectez-vous avec votre adresse invitée.</p><button id="again" class="wide">Changer de compte</button>')
+  handle('again',logout);return
  }
- const me=await unwrap(client.from('profils').select('*').eq('user_id',session.user.id).single())
  if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
- if(choosePassword)return passwordPage()
+ if(choosePassword||new URLSearchParams(location.search).has('password'))return passwordPage()
  ui=startUI(adapter(me),me)
  const invalidate=()=>{clearTimeout(debounce);debounce=setTimeout(()=>ui?.refresh(),350)}
  channel=client.channel('pointage-'+me.user_id)
@@ -241,6 +232,16 @@ async function init(){
  const params=new URLSearchParams(location.search)
  const fragment=new URLSearchParams(location.hash.slice(1))
  if(location.search||location.hash)history.replaceState(null,'',location.pathname)
+ if(fragment.has('activation')){
+  const token_hash=fragment.get('activation')
+  authPage('Bienvenue', '<p>Activez votre accès personnel à Pointage.</p><button id="activate" class="primary wide">Choisir mon mot de passe</button>')
+  handle('activate',async()=>{
+   await unwrap(auth.verifyOtp({token_hash,type:'invite'}))
+   choosePassword=true
+   await enter()
+  })
+  return
+ }
  if(fragment.has('access_token')){
   if(fragment.get('type')!=='invite'||!fragment.get('refresh_token'))fail('Utilisez le dernier lien envoyé depuis cet appareil.')
   authPage('Activer mon accès',`<p>Confirmez votre adresse professionnelle pour accepter l’invitation.</p>
