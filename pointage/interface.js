@@ -9,7 +9,7 @@ const net=x=>mins(x.fin)-mins(x.debut)-Number(x.pause_min)
 const duration=m=>Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')
 const euros=n=>Number(n).toLocaleString('fr-FR',{style:'currency',currency:'EUR'})
 const sum=(list,fn)=>list.reduce((v,r)=>v+fn(r),0)
-const units={heure:'Heure',jour:'Journée',demi:'Demi-journée',quart:'Quart de journée',mission:'Mission'}
+const units={heure:'Heure',jour:'Journée',demi:'Demi-journée',quart:'Quart de journée',mission:'Forfait'}
 const group=(items,key)=>{const map=new Map();for(const x of items){const k=key(x);if(!map.has(k))map.set(k,[]);map.get(k).push(x)}return [...map.values()]}
 const valid=(h,d)=>h.actif&&!h.revoque_le&&h.du<=d&&(!h.au||d<=h.au)
 const csvCell=v=>{let s=String(v??'');return '"'+(/^[\s]*[=+@-]/.test(s)?"'":'')+s.replaceAll('"','""')+'"'}
@@ -47,13 +47,13 @@ function dialogForm(title,body,ok,submit){
  modal.showModal();el('cancel').onclick=()=>modal.close()
  el('action').onsubmit=async e=>{
   e.preventDefault();const f=e.currentTarget,btn=f.querySelector('button.primary');btn.disabled=true
-  try{await submit(Object.fromEntries(new FormData(f)));modal.close()}catch(err){el('issue').textContent=message(err)}finally{btn.disabled=false}
+  try{const after=await submit(Object.fromEntries(new FormData(f)));modal.close();if(typeof after==='function')after()}catch(err){el('issue').textContent=message(err)}finally{btn.disabled=false}
  }
 }
 modal.onclose=()=>{if(!modal.open)el('panel').replaceChildren()}
 function startUI(api,me){
  let d,view=0,day=today(),month=day.slice(0,7),chef='',actions=[],serial=0,stopped=false,pending=false
- const admin=me.role==='admin',tabs=admin?['Planning','Validation','Relevés','Accès']:['Planning','Mes heures','Relevés']
+ const admin=me.role==='admin',tabs=admin?['Pilotage','Validation','Relevés','Accès']:['Planning','Mes heures','Relevés']
  const control=(label,fn,cls,content)=>`<button aria-label="${esc(label)}" class="${cls}" data-n="${actions.push(fn)-1}">${content}</button>`
  const btn=(title,fn,cls='')=>`<button class="${cls}" data-n="${actions.push(fn)-1}">${esc(title)}</button>`
  const opts=(pairs,val)=>pairs.map(([v,t])=>`<option value="${esc(v)}" ${v===val?'selected':''}>${esc(t)}</option>`).join('')
@@ -127,11 +127,15 @@ function startUI(api,me){
     if(d.declarations.some(x=>x.id!==old?.id&&x.jour===v.jour&&v.debut<clock(x.fin)&&clock(x.debut)<v.fin))fail('Ce créneau recoupe une intervention, même si la société est différente.')
     const linked=d.planning.filter(x=>x.jour===v.jour&&x.habilitation_id===v.habilitation_id&&x.etat==='publie'&&x.arrivee&&x.fin_prevue&&v.debut>=clock(x.arrivee)&&v.fin<=clock(x.fin_prevue))
     v.planning_id=v.jour===date&&initial===v.habilitation_id?(plan?.id||old?.planning_id||null):linked.length===1?linked[0].id:null
+    const planned=d.planning.find(p=>p.id===v.planning_id)
+    if(v.unite==='mission'&&!planned)fail('Ouvrez la mission publiée pour déclarer son forfait.')
+    if(planned?.unite_prevue&&planned.unite_prevue!==v.unite)fail('Choisissez la rémunération prévue sur la mission.')
+    if(v.unite==='mission'&&d.declarations.some(r=>r.id!==old?.id&&r.planning_id===v.planning_id))fail('Forfait déjà déclaré pour cette mission.')
     await change('declarer',{values:v,id:old?.id,version:old?.version})
     selected='';month=v.jour.slice(0,7);day=v.jour;view=1;render();notice(duration(net(v))+' envoyées pour validation')
    })
   const eligible=()=>d.habilitations.filter(h=>h.chef_id===me.user_id&&available(h,el('jour').value))
-  const unitsList=()=>{const allowed=d.tarifs.filter(t=>t.habilitation_id===el('payer').value);el('unit').innerHTML=(allowed.length>1?'<option value="">Choisir l’unité</option>':'')+opts(allowed.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']),old?.unite)||'<option value="">Aucun tarif convenu</option>'}
+  const unitsList=()=>{const fixed=plan||d.planning.find(x=>x.id===old?.planning_id);const allowed=d.tarifs.filter(t=>t.habilitation_id===el('payer').value&&(!fixed?.unite_prevue||fixed.habilitation_id!==t.habilitation_id||fixed.unite_prevue===t.unite));el('unit').innerHTML=(allowed.length>1?'<option value="">Choisir l’unité</option>':'')+opts(allowed.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']),old?.unite)||'<option value="">Aucun tarif convenu</option>'}
   const pay=()=>{let hs=eligible().filter(x=>x.chantier_id===el('chantier').value)
    el('payer').innerHTML=(hs.length>1?'<option value="">Choisir la société</option>':'')+opts(hs.map(h=>[h.id,company(h)]),initial);unitsList()}
   const sites=()=>{const hs=eligible();const picked=proposal?.site||hs.find(h=>h.id===initial)?.chantier_id
@@ -172,10 +176,13 @@ function startUI(api,me){
  function createMission(){
   const people=d.profils.filter(p=>p.role==='chef'&&p.actif)
   dialogForm('Nouvelle mission',`
+   ${models('tache').length?'<label>Modèle de tâche<select id="taskPreset"><option value="">Saisie libre</option>'+opts(models('tache').map(m=>[m.id,m.libelle]))+'</select></label>':''}
    <label>Mission<textarea rows="2" required name="task" maxlength="3500" placeholder="Ex. Réceptionner les menuiseries"></textarea></label><label>Étapes · une par ligne<textarea name="steps" rows="2" placeholder="Vérifier les quantités&#10;Signer le BL"></textarea></label>
    <div class="grid times"><label>Jour<input type="date" name="date" value="${day}" required></label><label>Attribuer à<select name="who" required><option value="">Choisir</option>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef|| (people.length===1?people[0].user_id:''))}</select></label></div>
    <label>Chantier · société à facturer<select name="access" required></select></label>
-   <label>Adresse du rendez-vous<input name="address" maxlength="350" autocomplete="off" placeholder="Rue, code postal, ville" required></label>
+   <label>Rémunération<select name="unite_prevue" required></select></label>
+   ${models('adresse').length?'<label>Adresses enregistrées<select id="placePreset"><option value="">Adresse du chantier</option>'+opts(models('adresse').map(m=>[m.id,m.libelle]))+'</select></label>':''}
+   <label>Adresse du rendez-vous<input name="address"  maxlength="350" autocomplete="off" placeholder="Rue, code postal, ville" required></label>
    <div class="grid times"><label>Début<input type="time" name="start" value="08:00" required></label><label>Fin<input type="time" name="end" value="12:00" required></label></div>
    <label class="attachments">＋ Bon de livraison ou photos<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.heic,.webp" name="files"></label>
    <small>5 fichiers maximum · 10 Mo chacun</small>`,'Créer le brouillon',async v=>{
@@ -188,13 +195,22 @@ function startUI(api,me){
     if(files.length>5||files.some(b=>!b.size||b.size>10485760||!/[.](pdf|jpe?g|png|heic|webp)$/i.test(b.name)||!['application/pdf','image/jpeg','image/png','image/heic','image/webp'].includes(b.type)))fail('Choisissez jusqu’à 5 PDF ou photos de 10 Mo maximum chacun.')
     const tasks=[v.task.trim(),v.steps.trim()].filter(Boolean).join('\n')
     if(tasks.length>3500||tasks.split('\n').length>41)fail('Limite de 40 étapes et 3 500 caractères.')
-    const values={chef_id:v.who,habilitation_id:h.id,jour:v.date,arrivee:v.start,fin_prevue:v.end,taches:'Adresse : '+v.address.trim()+'\n'+tasks,etat:'brouillon'}
+    const values={unite_prevue:v.unite_prevue,chef_id:v.who,habilitation_id:h.id,jour:v.date,arrivee:v.start,fin_prevue:v.end,taches:'Adresse : '+v.address.trim()+'\n'+tasks,etat:'brouillon'}
     await api.write('mission',{values,files})
     selected='';day=v.date;chef=v.who;view=0;await refresh(true)
     if(d)notice('Brouillon créé. Publiez pour le rendre visible.')
   })
   const f=el('action').elements
-  function address(){f.address.value=site(d.habilitations.find(h=>h.id===f.access.value))?.adresse||''}
+  if(el('taskPreset'))el('taskPreset').onchange=e=>{
+   const t=models('tache').find(m=>m.id===e.target.value)
+   if(t){const [label,...rest]=t.valeur.split('\n');f.task.value=label;f.steps.value=rest.join('\n')}
+  }
+  function address(){
+   f.address.value=models('adresse').find(m=>m.id===el('placePreset')?.value)?.valeur||site(d.habilitations.find(h=>h.id===f.access.value))?.adresse||''
+   const options=d.tarifs.filter(t=>t.habilitation_id===f.access.value)
+   f.unite_prevue.innerHTML=(options.length===1?'':'<option value="">Choisir le mode</option>')+opts(options.map(t=>[t.unite,units[t.unite]+' · '+euros(t.montant_ht)+' HT']))
+  }
+  if(el('placePreset'))el('placePreset').onchange=()=>{const before=f.unite_prevue.value;address();f.unite_prevue.value=before}
   function choices(){
    const hs=d.habilitations.filter(h=>h.chef_id===f.who.value&&available(h,f.date.value))
    f.access.innerHTML=(hs.length===1?'':'<option value="">'+(!f.who.value?'Choisir le chef':hs.length?'Choisir le chantier':'Aucun accès pour ce jour')+'</option>')+opts(hs.map(h=>[h.id,title(h)+' · '+company(h)]))
@@ -230,6 +246,7 @@ function startUI(api,me){
   const h=access(x),{address,name,steps,done,count,label,note}=progress(x)
   const docs=Array.isArray(x.documents)?x.documents.filter(p=>typeof p==='string'&&p.startsWith(x.id+'/')&&!p.includes('..')):[]
   const entries=d.declarations.filter(r=>r.planning_id===x.id)
+  const agreed=d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite_prevue)
   const active=!admin&&x.jour<=today(),finished=x.statut==='fait',alert=x.statut==='signale'
   async function save(status,bits=done,text=note){
    if(saving)fail('Enregistrement en cours.')
@@ -250,6 +267,7 @@ function startUI(api,me){
    <div class="row">${control('Retour au planning',()=>{selected='';render()},'plain return',icon('left')+' Planning')}<span class="badge">${label}</span></div>
    <div class="focuscols"><div><div class="scenic cover"><span class="overline">${esc(title(h))}</span><h1>${esc(name)}</h1>
    <div class="slot">${icon('calendar')}${dateLabel(x.jour,{day:'numeric',month:'short'})} · ${slot(x)}</div></div>
+   ${x.unite_prevue?'<p class="payline">'+esc(units[x.unite_prevue])+' · '+euros(d.tarifs.find(t=>t.habilitation_id===h?.id&&t.unite===x.unite_prevue)?.montant_ht||0)+' HT</p>':''}
    ${address?`<a class="route" target="_blank" rel="noreferrer" href="https://maps.apple.com/?daddr=${encodeURIComponent(address)}">${icon('pin')}<span>${esc(address)}<small>Ouvrir dans Plans</small></span>${icon('arrow')}</a>`:''}
    <div class="paper"><div class="row"><h2>À faire</h2><small>${count} / ${steps.length}</small></div>
    <progress aria-label="Avancement de la mission" class="track" max="100" value="${100*count/steps.length}"></progress>
@@ -280,13 +298,13 @@ function startUI(api,me){
   const metric=(t,v,fn)=>control(t,fn,'metric','<small>'+t+icon('arrow')+'</small><strong>'+esc(v)+'</strong>')
   const monthLabel=dateLabel(day,{month:'long'})
   return `<div class="desk">
-   <div class="row"><h1>Pilotage</h1><div class="tools">${drafts.length?btn('Publier la semaine · '+drafts.length,publish):''}${control('Nouvelle mission',createMission,'primary create',icon('add')+' Mission')}</div></div>
-   <div class="metrics">${metric('À valider · '+monthLabel,pendingRows.length,jump(1))}${metric('Temps validé · '+monthLabel,duration(sum(rows,r=>r.minutes_nettes)),jump(2))}${metric('Coût validé HT · '+monthLabel,total(rows),jump(2))}${metric('Non rapproché HT · '+monthLabel,total(rows.filter(x=>!x.rapprochee)),jump(2))}</div>
+   <div class="row"><div><small class="todayLabel">${dateLabel(today())}</small><h1>Tableau de bord</h1></div><div class="tools">${drafts.length?btn('Publier la semaine · '+drafts.length,publish):''}${control('Nouvelle mission',prepare,'primary create',icon('add')+' Mission')}</div></div>
+   ${quick()}<div class="metrics">${metric('À valider · '+monthLabel,pendingRows.length,jump(1))}${metric('Temps validé · '+monthLabel,duration(sum(rows,r=>r.minutes_nettes)),jump(2))}${metric('Coût validé HT · '+monthLabel,total(rows),jump(2))}${metric('Non rapproché HT · '+monthLabel,total(rows.filter(x=>!x.rapprochee)),jump(2))}</div>
    <div class="row"><h2>Planning de l’équipe</h2><div class="tools">${btn('Aujourd’hui',()=>{day=today();render()})}${control('Semaine précédente',go(-7),'',icon('left'))}${dateLabel(start,{day:'numeric',month:'short'})} – ${dateLabel(dates[6],{day:'numeric',month:'short',year:'numeric'})}${control('Semaine suivante',go(7),'',icon('right'))}</div></div>
    <div class="roster"><small>Intervenant</small>${dates.map(a=>btn(dateLabel(a,{weekday:'short',day:'numeric'}),()=>{day=a;render()},a===day?'chosen':'')).join('')}
    ${people.map(p=>'<b>'+esc(person(p.user_id))+'</b>'+dates.map(a=>{
     const list=week.filter(x=>x.chef_id===p.user_id&&x.jour===a)
-    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat,`<small>${clock(x.arrivee)||'Libre'} · ${progress(x).label}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();createMission()},'vacant',icon('add')))+'</div>'
+    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat,`<small>${clock(x.arrivee)||'Libre'} · ${progress(x).label}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();prepare()},'vacant',icon('add')))+'</div>'
    }).join('')).join('')}</div>
    <div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
    <section class="paper"><h2>Coûts par chantier · ${monthLabel}</h2>${group(rows,r=>r.chantier_code+':'+r.societe_id).map(a=>control('Voir le relevé',jump(2),'cost','<span>'+esc(a[0].chantier_libelle)+'<small>'+esc(a[0].societe_nom)+'</small></span>'+duration(sum(a,r=>r.minutes_nettes))+'<b>'+total(a)+' HT</b>')).join('')||'<small>Aucun coût validé</small>'}</section></div></div>`
@@ -297,7 +315,7 @@ function startUI(api,me){
   const drafts=week.filter(x=>x.etat==='brouillon')
   const go=n=>()=>{day=shift(day,n);render()}
   function publish(){
-   if(drafts.some(x=>{const h=access(x);return !h||!available(h,x.jour)||h.chef_id!==x.chef_id}))fail('Une mission ne correspond plus aux accès du chef. Vérifiez le planning.')
+   if(drafts.some(x=>{const h=access(x);return !personActive(x.chef_id)||!h||!available(h,x.jour)||h.chef_id!==x.chef_id}))fail('Une mission ne correspond plus aux accès du chef. Vérifiez le planning.')
    dialogForm('Publier la semaine',drafts.map(x=>`<div class="card">${esc(person(x.chef_id))} · ${dateLabel(x.jour)}<p>${esc(title(access(x)))} · ${esc(company(access(x)))}</p>${clock(x.arrivee)} à ${clock(x.fin_prevue)}<p>${esc(x.taches)}</p></div>`).join(''),'Approuver et publier '+drafts.length+(drafts.length===1?' mission':' missions'),()=>change('planning_publier',{p_ids:drafts.map(x=>x.id),p_versions:drafts.map(x=>x.version)}))
   }
   if(selected){
@@ -314,7 +332,7 @@ function startUI(api,me){
    const a=shift(start,i),active=day===a
    return control(dateLabel(a),()=>{day=a;render()},[active?'on':'',a===today()?'today':'',week.some(x=>x.jour===a)?'busy':''].join(' '),`<span>${dateLabel(a,{weekday:'short'}).slice(0,3)}</span>${Number(a.slice(-2))}`)
   }).join('')
-  return `<div class="layout"><div class="overview"><div class="scenic">
+  return `${admin?quick():''}<div class="layout"><div class="overview"><div class="scenic">
     <div class="row"><span class="overline">${dateLabel(day,{weekday:'long',day:'numeric',month:'long'})}</span>
     <div class="arrows">${control('Semaine précédente',go(-7),'circle',icon('left'))}${control('Semaine suivante',go(7),'circle',icon('right'))}</div></div>
     <h1>${admin?'Planning':heading}</h1>
@@ -364,37 +382,146 @@ function startUI(api,me){
     ${admin&&!locked&&!blocked?btn('Rapprocher',match,'primary'):''}</div></article>`
   }).join('')||empty('Aucune ligne validée ce mois.'))
  }
+ let sub='Équipe'
+ const peopleList=()=>d.profils.filter(p=>p.role==='chef')
+ const models=(type)=>(d.modeles||[]).filter(m=>m.type===type)
+ const personActive=id=>peopleList().some(p=>p.user_id===id&&p.actif)
+ const gotoTeam=(name='Équipe')=>{chef='';selected='';view=3;sub=name;render();window.scrollTo(0,0)}
+ function invite(){
+  dialogForm('Créer un accès',`<p>Le chef verra uniquement les chantiers que vous lui attribuez.</p>
+   <div class="grid"><label>Prénom<input name="prenom" required maxlength="70"></label><label>Nom<input name="nom" maxlength="80"></label></div>
+   <label>E-mail de connexion<input type="email" name="email" required autocomplete="off"></label>
+   <small>Un lien personnel sera créé. Vous choisissez comment le transmettre.</small>`,'Créer le lien',async v=>{
+   if(!v.prenom.trim())fail('Indiquez le prénom.')
+   if(d.profils.some(p=>p.email?.toLowerCase()===v.email.trim().toLowerCase()))fail('Ce compte existe déjà dans l’équipe.')
+   const url=await api.write('inviter',v)
+   await refresh(true)
+   return ()=>activation(url,v.email)
+  })
+ }
+ function activation(url,email){
+  dialogForm('Accès créé',`<p>Transmettez ce lien une seule fois à <b>${esc(email)}</b>. Il permet de définir son mot de passe.</p>
+   <label>Lien privé et temporaire<input id="privateLink" readonly value="${esc(url)}"></label>
+   <button id="copyLink" type="button" class="wide">Copier le lien</button>
+   <small>Ce lien ne sera plus affiché après fermeture.</small>`,'Terminer',()=>{})
+  el('copyLink').onclick=async()=>{try{await navigator.clipboard.writeText(url);el('copyLink').textContent='Lien copié'}catch{el('privateLink').select();el('issue').textContent='Copiez le lien sélectionné.'}}
+ }
+ function addSite(existing){
+  dialogForm(existing?'Ajouter un payeur':'Nouveau chantier',`<label>Code CIMENTA OS<input name="p_code" pattern="[0-9]{4}-[0-9]{3}" required placeholder="AAAA-NNN" ${existing?'readonly':''} value="${esc(existing?.code)}"></label>
+  <label>Nom du chantier<input required name="p_nom" maxlength="120" ${existing?'readonly':''} value="${esc(existing?.libelle)}" placeholder="Sans nom de client"></label>
+  <label>Adresse<input name="p_adresse" maxlength="300" ${existing?'readonly':''} value="${esc(existing?.adresse)}"></label>
+  <label>Société à facturer<input name="p_societe" required maxlength="120" list="firms" value="${existing?'':'CIMENTA CONSTRUCTION'}"></label>
+  <datalist id="firms">${d.societes.map(s=>'<option value="'+esc(s.nom)+'"></option>').join('')}</datalist>`,'Enregistrer',v=>change('chantier',v))
+ }
+ function templateDialog(type='tache'){
+  dialogForm('Enregistrer un modèle',`<label>Type<select name="type">${opts([['tache','Tâche'],['adresse','Adresse'],['heure','Tarif horaire'],['mission','Forfait']],type)}</select></label>
+   <label>Nom du modèle<input name="libelle" maxlength="120" required></label><div id="valeur"></div>`,'Enregistrer',v=>{
+    if(!v.libelle.trim()||!v.valeur.trim())fail('Renseignez le nom et la valeur.')
+    return change('modele',{...v,libelle:v.libelle.trim(),valeur:v.valeur.trim()})
+   })
+  const f=el('action').elements
+  ;(f.type.onchange=()=>{el('valeur').innerHTML=f.type.value==='tache'?'<label>Mission et étapes<textarea rows="5" name="valeur" placeholder="Titre puis une étape par ligne" maxlength="1800" required></textarea></label>':f.type.value==='adresse'?'<label>Adresse complète<input name="valeur" maxlength="300" required></label>':'<label>Montant HT en euros<input name="valeur" required type="number" step=".01" min=".01" max="99999999.99"></label>'})()
+ }
+ function grant(who=''){
+  const people=peopleList().filter(p=>p.actif)
+  const pairs=d.chantier_societes.filter(h=>site(h)?.actif)
+  if(!people.length)return invite()
+  if(!pairs.length)return addSite()
+  const presets=(d.modeles||[]).filter(m=>['heure','mission'].includes(m.type))
+  dialogForm('Affecter à un chantier',`<label>Intervenant<select name="chef_id" required>${opts(people.map(p=>[p.user_id,person(p.user_id)]),who||chef)}</select></label>
+   <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]))}</select></label>
+   <div class="grid"><label>Du<input name="du" type="date" value="${today()}" required></label><label>Au (facultatif)<input name="au" type="date"></label></div>
+   ${presets.length?'<label>Tarif enregistré<select id="preset"><option value="">Saisie libre</option>'+opts(presets.map((m,i)=>[i,m.libelle+' · '+euros(m.valeur)+' / '+units[m.type]]))+'</select></label>':''}
+   <div class="grid"><label>Mode<select name="mode"><option value="heure">À l’heure</option><option value="mission">Au forfait</option></select></label><label>Montant HT (€)<input name="rate" type="number" required min=".01" step=".01"></label></div>
+   <details><summary>Autoriser les deux modes</summary><label id="otherRate">Autre tarif HT (€)</label><input aria-labelledby="otherRate" name="other" type="number" min=".01" step=".01"></details>`,'Activer l’accès',v=>{
+    if(v.au&&v.au<v.du)fail('Vérifiez les dates.')
+    const rates=[{unite:v.mode,montant_ht:Number(v.rate)}]
+    if(v.other)rates.push({unite:v.mode==='heure'?'mission':'heure',montant_ht:Number(v.other)})
+    const {chantier_id,societe_id}=pairs[v.pair]
+    if(d.habilitations.some(h=>h.actif&&!h.revoque_le&&h.chef_id===v.chef_id&&h.chantier_id===chantier_id&&h.societe_id===societe_id&&(!v.au||h.du<=v.au)&&(!h.au||v.du<=h.au)))fail('Cette affectation existe déjà sur la période.')
+    return change('autoriser',{values:{chef_id:v.chef_id,chantier_id,societe_id,du:v.du,au:v.au||null},rates})
+   })
+  const f=el('action').elements
+  ;(f.mode.onchange=()=>{el('otherRate').textContent=f.mode.value==='heure'?'Forfait HT (€)':'Tarif horaire HT (€)';f.other.value=''})()
+  if(el('preset'))el('preset').onchange=e=>{const m=presets[e.target.value];if(m){f.mode.value=m.type;f.mode.onchange();f.rate.value=m.valeur}}
+ }
+ function account(p){
+  dialogForm(p.actif?'Suspendre cet accès ?':'Réactiver cet accès ?',`<p>${esc(person(p.user_id))} · ${esc(p.email)}</p><p>${p.actif?'Toutes les missions et les saisies seront bloquées. L’historique est conservé.':'Les affectations encore valides seront accessibles après une nouvelle connexion.'}</p>`,p.actif?'Suspendre':'Réactiver',()=>change('compte',{id:p.user_id,actif:!p.actif}))
+ }
  function rights(){
-  const active=d.habilitations.filter(h=>matches(h)&&h.actif&&!h.revoque_le)
-  function grant(){
-   const people=d.profils.filter(p=>p.actif&&p.role==='chef')
-   const pairs=d.chantier_societes.filter(h=>site(h)?.actif)
-   dialogForm('Autoriser un chantier',`<label>Chef<select name="chef_id" required>${opts(people.map(p=>[p.user_id,person(p.user_id)]),chef)}</select></label>
-    <label>Chantier et société<select name="pair" required><option value="">Choisir</option>${opts(pairs.map((h,i)=>[i,title(h)+' · '+company(h)]))}</select></label>
-    <div class="grid"><label>Du<input name="du" type="date" value="${today()}" required></label><label>Au (facultatif)<input name="au" type="date"></label></div>
-    <small>Renseignez uniquement les tarifs convenus en euros HT.</small>
-    ${Object.entries(units).map(([k,l])=>`<label>${l}<input name="${k}" type="number" min=".01" step=".01"></label>`).join('')}`,'Activer l’accès',v=>{
-     const rates=Object.keys(units).filter(k=>v[k]).map(unite=>({unite,montant_ht:Number(v[unite])}))
-     if(!rates.length||v.au&&v.au<v.du)fail('Vérifiez les dates et renseignez au moins un tarif.')
-     const {chantier_id,societe_id}=pairs[v.pair]
-     if(d.habilitations.some(h=>h.actif&&!h.revoque_le&&h.chef_id===v.chef_id&&h.chantier_id===chantier_id&&h.societe_id===societe_id&&(!v.au||h.du<=v.au)&&(!h.au||v.du<=h.au)))fail('Une autorisation existe déjà sur cette période.')
-     return change('autoriser',{values:{chef_id:v.chef_id,chantier_id,societe_id,du:v.du,au:v.au||null},rates})
-    })
+  const pages=['Équipe','Chantiers','Modèles','CIMENTA OS']
+  const active=d.habilitations.filter(h=>h.actif&&!h.revoque_le&&(!h.au||h.au>=today()))
+  const line=(h)=>`<div class="row assign"><div>${esc(title(h))}<small>${esc(company(h))} · ${d.tarifs.filter(t=>t.habilitation_id===h.id).map(t=>units[t.unite]+' '+euros(t.montant_ht)+' HT').join(' / ')||'Tarif absent'}</small><small>${h.du} ${h.au?'→ '+h.au:''}</small></div>
+   ${btn('Retirer',()=>dialogForm('Retirer le chantier ?',esc(person(h.chef_id))+' · '+esc(title(h))+' · '+esc(company(h)),'Confirmer le retrait',()=>change('revoquer',{id:h.id})),'plain')}</div>`
+  const head=`<div class="sections">${pages.map(t=>btn(t,()=>gotoTeam(t),sub===t?'on':'')).join('')}</div>`
+  if(sub==='CIMENTA OS')return head+osPage()
+  if(sub==='Modèles')return head+`<div class="row"><h2>Bibliothèque</h2>${btn('＋ Modèle',()=>templateDialog(),'primary')}</div><div class="catalog">${[['tache','Tâches'],['adresse','Adresses'],['heure','À l’heure'],['mission','Forfaits']].map(([k,l])=>`<div class="paper"><div class="row"><h3>${l}</h3>${control('Ajouter · '+l,()=>templateDialog(k),'plain',icon('add'))}</div>${models(k).map(m=>`<div class="row assign"><div>${esc(m.libelle)}<small>${esc(units[k]?euros(m.valeur)+' HT':m.valeur)}</small></div>${btn('Retirer',()=>dialogForm('Retirer le modèle ?',esc(m.libelle),'Retirer',()=>change('oublier',{id:m.id})),'plain')}</div>`).join('')||'<small>Aucun modèle enregistré</small>'}</div>`).join('')}</div>`
+  if(sub==='Chantiers')return head+`<div class="row"><h2>Chantiers · ${d.chantiers.length}</h2>${btn('＋ Chantier',()=>addSite(),'primary')}</div><div class="catalog">${d.chantiers.map(c=>`<div class="paper"><small>${esc(c.code)}</small><h3>${esc(c.libelle)}</h3><p>${esc(c.adresse)}</p>${d.chantier_societes.filter(h=>h.chantier_id===c.id).map(h=>'<small>'+esc(company(h))+'</small>').join('')}${btn('Ajouter un payeur',()=>addSite(c),'plain')}</div>`).join('')}</div>`
+  return head+`<div class="row"><h2>Intervenants · ${peopleList().length}</h2>${btn('＋ Créer un accès',invite,'primary')}</div>${peopleList().map(p=>`<section class="paper"><div class="row"><div><h3>${esc(person(p.user_id))} · ${p.actif?'Actif':'Suspendu'}</h3><small>${esc(p.email)}</small></div><div class="tools">${p.actif?btn('＋ Affecter',()=>grant(p.user_id)):''}${btn(p.actif?'Suspendre':'Réactiver',()=>account(p),'plain')}</div></div>${active.filter(h=>h.chef_id===p.user_id).map(line).join('')||'<small>Aucun chantier attribué</small>'}</section>`).join('')||empty('Créez un accès pour attribuer le premier chantier.') }`
+ }
+ function accountPanel(){
+  if(api.demo)return api.exit()
+  dialogForm('Mon compte',`<p>${esc(me.email)}</p><label>Nouveau mot de passe<input name="pass" autocomplete="new-password" type="password" minlength="12" required placeholder="12 caractères minimum"></label>
+   <button id="leave" type="button" class="plain">Se déconnecter</button>`,'Enregistrer le mot de passe',async v=>{await api.password(v.pass);notice('Mot de passe enregistré.')})
+  el('leave').onclick=api.exit
+ }
+ function osPage(){
+  const data=d.os||[]
+  function exportOS(){
+   if(!data.length)fail('Aucun relevé CIMENTA validé à exporter.')
+   saveFile(new Blob([JSON.stringify({collection:'pointage_recap',date:new Date().toISOString(),lignes:data},null,2)],{type:'application/json'}),'POINTAGE-OS-'+today()+'.json')
   }
-  return `<p>Les invitations sont suspendues pendant les essais.</p>${btn('Autoriser un chantier',grant,'primary wide')}`+
-   (active.map(h=>`<article><small>${esc(person(h.chef_id))}</small><h2>${esc(title(h))}</h2>${esc(company(h))}<p>Du ${h.du} ${h.au?'au '+h.au:''}</p>
-   <small>${d.tarifs.filter(t=>t.habilitation_id===h.id).map(t=>units[t.unite]+' · '+euros(t.montant_ht)).join(' / ')||'Tarif manquant'}</small>
-   ${btn('Retirer l’accès',()=>dialogForm('Retirer cet accès ?',esc(person(h.chef_id))+' · '+esc(title(h))+' · '+esc(company(h)),'Confirmer le retrait',()=>change('revoquer',{id:h.id})),'plain')}</article>`).join('')||empty('Aucune habilitation.'))
+  function importSites(){
+   dialogForm('Chantiers CIMENTA OS',`<label>Sauvegarde JSON de l’OS<input type="file" id="backup" accept=".json" required></label><small>Lecture locale. Seuls le code, le libellé et le lieu des chantiers choisis seront transmis à Pointage. Vérifiez le payeur et retirez les noms de clients.</small><div id="preview"></div>`,'Importer pour CIMENTA',async()=>{
+    const checked=[...el('preview').querySelectorAll('input:checked')]
+    if(!checked.length)fail('Sélectionnez au moins un chantier.')
+    for(const input of checked){
+     const box=input.closest('fieldset')
+     await api.write('chantier',{p_code:input.value,p_nom:box.querySelector('.libelle').value,p_adresse:box.querySelector('.addr').value,p_societe:'CIMENTA CONSTRUCTION'})
+    }
+    await refresh(true);notice('Chantiers ajoutés.')
+   })
+   el('backup').onchange=async e=>{
+    el('preview').replaceChildren()
+    const file=e.target.files[0];if(!file)return
+    try{
+     if(file.size>30000000)throw Error()
+     const list=Object.values(JSON.parse(await file.text()).collections.crm_affaires)
+     const seen=new Set(d.chantiers.map(c=>c.code))
+     el('preview').innerHTML=list.map(a=>{
+      const code=String(a.code||'').match(/^\d{4}-\d{3}(?=-|$)/)?.[0]
+      if(!code||seen.has(code)||a.etape==='perdu')return ''
+      seen.add(code)
+      return `<fieldset><label><input type="checkbox" value="${code}"> ${code}</label><input aria-label="Libellé" class="libelle" maxlength="120" value="${esc(a.nom)}"><input aria-label="Adresse" class="addr" maxlength="300" value="${esc(a.lieu)}"></fieldset>`
+     }).join('')||'<p>Aucun nouveau chantier.</p>'
+    }catch{el('issue').textContent='Sélectionnez une sauvegarde OS valide.'}
+   }
+  }
+  return `<div class="paper"><div class="row"><h2>CIMENTA OS</h2><a href="https://claude.ai/artifact/A7v8PYTjxYhziWTxsRKseW" target="_blank" rel="noopener noreferrer">Ouvrir l’OS ↗</a></div>
+   <p>Chantiers et coûts de CIMENTA CONSTRUCTION uniquement. Transfert par fichier.</p><div class="tools">${btn('Importer les chantiers',importSites)}${btn('Exporter les coûts',exportOS,'primary')}</div></div>
+   <section class="paper"><h2>Coûts validés</h2>${data.map(r=>`<div class="row assign"><div>${esc(r.chantier_code)} · ${esc(r.mois.slice(0,7))}<small>${esc(person(r.chef_id))} · ${r.complet?'Complet':'En attente de validation'} · ${esc(r.source)}</small></div><b>${euros(r.cout_valide_ht)} HT</b></div>`).join('')||empty('Aucun relevé validé pour CIMENTA.')}</section>`
+ }
+ function quick(){
+  const staff=peopleList().filter(p=>p.actif)
+  const ready=d.habilitations.some(h=>personActive(h.chef_id)&&available(h,day))
+  const steps=[['Créer un accès','Intervenants',staff.length,invite,'users'],['Ajouter un chantier','Chantiers',d.chantiers.length,()=>addSite(),'pin'],['Affecter un intervenant','Affectations',d.habilitations.filter(h=>personActive(h.chef_id)&&available(h,day)).length,()=>grant(),'calendar'],['Enregistrer un modèle','Modèles',(d.modeles||[]).length,()=>templateDialog(),'file']]
+  return `<section class="shortcuts">${steps.map(([action,l,n,fn,ico])=>control(action,fn,'quicklink',icon(ico)+'<span><small>'+l+' · '+n+'</small>'+action+'</span>'+icon('right'))).join('')}</section>${!ready?'<div class="welcome"><div><small>MISE EN ROUTE</small><h2>'+(!staff.length?'Invitez votre premier intervenant':!d.chantier_societes.length?'Ajoutez un chantier':'Attribuez un chantier et un tarif')+'</h2><p>Une fois l’affectation active, vous pourrez publier la première mission.</p></div>'+btn(!staff.length?'Créer un accès':!d.chantier_societes.length?'Ajouter un chantier':'Affecter',!staff.length?invite:!d.chantier_societes.length?()=>addSite():()=>grant(),'primary')+'</div>':''}`
+ }
+ function prepare(){
+  if(!peopleList().some(p=>p.actif))return invite()
+  if(!d.chantier_societes.length)return addSite()
+  if(!d.habilitations.some(h=>personActive(h.chef_id)&&!h.revoque_le&&h.actif))return grant()
+  createMission()
  }
  function render(){
   const previous=screenArea.dataset.view;actions=[];document.body.classList.toggle('office',admin)
   const initials=((me.prenom||'').slice(0,1)+(me.nom||'').slice(0,1)).toUpperCase()
-  el('account').innerHTML=control(api.demo?'Changer de rôle':'Quitter',api.exit,'profile',`<span class="avatar">${esc(initials)}</span><span>${api.demo?(admin?'Admin':esc(me.prenom)):esc(me.prenom)}</span>${icon(api.demo?'down':'arrow')}`)
+  el('account').innerHTML=control(api.demo?'Changer de rôle':'Mon compte',accountPanel,'profile',`<span class="avatar">${esc(initials)}</span><span>${api.demo?(admin?'Admin':esc(me.prenom)):esc(me.prenom)}</span>${icon('down')}`)
   const icons=['calendar',admin?'check':'clock','file','users']
   screenArea.dataset.view=selected||view
-  screenArea.innerHTML=`<nav class="${admin?'direction':'terrain'}" aria-label="Navigation principale">${tabs.map((t,i)=>(admin&&i===2?control("Créer une mission",createMission,"newMission",icon("add")+"<span>Mission</span>"):"")+control(t,()=>{selected='';view=i;notice('');render();window.scrollTo(0,0)},i===view?'on':'',icon(icons[i])+'<span>'+t+'</span>')).join('')}</nav>
+  screenArea.innerHTML=`<nav class="${admin?'direction':'terrain'}" aria-label="Navigation principale">${tabs.map((t,i)=>(admin&&i===2?control("Créer une mission",prepare,"newMission",icon("add")+"<span>Mission</span>"):"")+control(t,()=>{selected='';view=i;notice('');render();window.scrollTo(0,0)},i===view?'on':'',icon(icons[i])+'<span>'+t+'</span>')).join('')}</nav>
   ${view?'<h1>'+tabs[view]+'</h1>':''}
-  <div class="tools filters">${admin?'<select id="chef" aria-label="Chef"><option value="">Tous les chefs</option>'+opts(d.profils.filter(p=>p.role==='chef').map(p=>[p.user_id,person(p.user_id)]),chef)+'</select>':''}
+  <div class="tools filters">${admin&&view!==3?'<select id="chef" aria-label="Chef"><option value="">Tous les chefs</option>'+opts(d.profils.filter(p=>p.role==='chef').map(p=>[p.user_id,person(p.user_id)]),chef)+'</select>':''}
   ${view===1||view===2?'<input id="month" aria-label="Mois" type="month" value="'+month+'">':''}</div>
   ${[planning,hours,reports,rights][view]()}
   <div class="row card"><small id="live">${api.demo?'Démo · Données fictives':api.status()}</small>${btn('Actualiser',()=>refresh(true),'plain')}</div>`

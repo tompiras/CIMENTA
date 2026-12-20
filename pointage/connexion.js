@@ -125,7 +125,12 @@ function adapter(me){
   async load(){
    const data={}
    await Promise.all(Object.keys(tables).filter(t=>t!=='chantier_societes'||me.role==='admin').map(async t=>{data[t]=await readAll(t)}))
-   if(me.role==='admin')data.modeles=await readAll('modeles')
+   if(me.role==='admin'){data.modeles=await readAll('modeles');data.os=[]
+    for(let i=0;;i+=500){
+     const rows=await unwrap(client.rpc('bilan_os').order('cle').range(i,i+499))
+     data.os.push(...rows)
+     if(rows.length<500)break
+    }}
    return data
   },
   async document(path){
@@ -208,7 +213,7 @@ async function enter(){
   handle('again',logout);return
  }
  if(!me.actif||!['admin','chef'].includes(me.role))fail('Ce compte n’a pas accès à cet espace.')
- if(choosePassword||new URLSearchParams(location.search).has('password'))return passwordPage()
+ if(choosePassword)return passwordPage()
  ui=startUI(adapter(me),me)
  const invalidate=()=>{clearTimeout(debounce);debounce=setTimeout(()=>ui?.refresh(),350)}
  channel=client.channel('pointage-'+me.user_id)

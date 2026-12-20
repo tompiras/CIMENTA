@@ -275,3 +275,69 @@ body:has(.login){min-height:100svh;padding-bottom:24px}
  body:has(.login) main{align-self:center;padding-bottom:7vh}
  .login{margin:0 auto}
 }
+
+/* Pilotage et accès */
+.office .paper,.office .roster,.office .metric,.quicklink,.welcome,.office article{border:1px solid #e6e6e1;background:white;border-radius:18px}
+.office .paper,.office article{padding:21px;margin:14px 0}
+.office .paper h3{font-weight:500;letter-spacing:-.02em}
+.office .paper h2{margin:0 0 8px}
+.office .paper .row h2{margin:0}
+.office .filters:empty{display:none}
+.office .todayLabel{font-size:13px;margin:0 0 7px;text-transform:capitalize}
+.sections{display:flex;gap:6px;overflow:auto;margin:8px 0 24px;padding-bottom:5px}
+.sections button{white-space:nowrap;min-height:40px;padding:8px 16px}
+.assign{border-top:1px solid var(--line);margin-top:14px;padding-top:14px;font-size:14px}
+.assign small,.paper h3+small{margin-top:4px;white-space:pre-line}
+.catalog,.shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.office .catalog{margin:16px 0}
+.office .catalog .paper{margin:0}
+.shortcuts{margin:22px 0 16px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.quicklink{display:flex;gap:12px;align-items:center;text-align:left;padding:17px 14px;letter-spacing:-.02em;font-weight:500;font-size:13px}
+.quicklink>svg:first-child{width:37px;height:37px;padding:9px;border-radius:11px;background:#f2f2ef}
+.quicklink>svg:last-child{margin-left:auto;width:15px}
+.quicklink small{letter-spacing:0;font-weight:400;margin-bottom:4px}
+.quicklink:hover,.office .metric:hover{border-color:#aaa}
+.welcome{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:26px;margin:0 0 16px;background:linear-gradient(90deg,#111e,#1117),url(architecture.webp) center 52%/cover;color:#fff;filter:grayscale(1)}
+.office .welcome h2{margin:12px 0 5px;font-weight:400;font-size:26px}
+.welcome p,.welcome small{color:#fffd;font-size:13px;margin:0}
+.welcome small{letter-spacing:.15em;font-size:10px}
+.welcome .primary{background:white;color:#111;flex-shrink:0}
+.office .metric{padding:16px 18px;text-align:left}
+.office .metric:first-child{background:#111;color:#fff}
+.office .metric small{display:flex;align-items:center;justify-content:space-between}
+.office .metric svg{width:16px}
+.office .roster{margin-top:12px}
+.office .cost{width:100%;margin-top:10px}
+.office .paper a{color:inherit;font-size:14px;text-decoration:none}
+#preview fieldset{margin:10px 0;border:1px solid #ddd;border-radius:12px}
+#preview [type=checkbox]{display:inline;width:20px;vertical-align:middle;min-height:20px}
+.payline{font-size:14px;padding:10px 0}
+@media(min-width:1100px){
+ body.office{padding:0 3vw 35px 256px;max-width:none}
+ .office header{height:82px;margin:0 0 27px;justify-content:flex-end}
+ .office header img{position:fixed;top:31px;left:28px;width:144px;z-index:8}
+ .office nav.direction{position:fixed;top:0;left:0;bottom:0;transform:none;width:222px;border-right:1px solid #e6e6e1;background:#fff;padding:117px 17px 24px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;border-radius:0;gap:7px}
+ .office nav.direction button{justify-content:flex-start;padding:15px 17px;flex:none;gap:14px;font-size:14px}
+ .office nav.direction button:not(.on):hover{background:#f4f4f2}
+ .office nav.direction .newMission{display:flex;margin-top:25px;border:1px solid #ddd}
+ .office .desk .row .tools .create{display:none}
+ .office:has(.desk) .filters{margin-top:14px!important}
+ .office .desk h1{font-size:34px}
+}
+@media(max-width:1270px){.quicklink>svg:last-child{display:none}.quicklink{padding:14px 11px;font-size:12px;gap:8px}}
+@media(max-width:1099px){.quicklink>svg:first-child{width:30px;height:30px;padding:6px}}
+@media(max-width:959px){
+ .shortcuts{grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 16px}
+ .quicklink{padding:13px 10px;line-height:1.35;min-height:72px}
+ .quicklink small{font-size:11px;display:block}
+ .welcome{flex-direction:column;align-items:flex-start;padding:20px}
+ .office .welcome h2{font-size:22px}
+ .office .filters select{max-width:100%}
+ .office .sections button{padding:8px 11px;font-size:12px;flex:1}
+ .office .sections{gap:4px}
+ .office .catalog{grid-template-columns:1fr}
+ .office .paper,.office article{padding:16px}
+ .office nav.direction button{font-size:10px}
+ .office .filters{margin:0 0 12px!important}
+}
+@media(max-width:390px){.quicklink>svg:first-child{display:none}.sections button{padding:7px!important}}
