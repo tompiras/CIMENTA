@@ -432,13 +432,30 @@ function startUI(api,me){
   const cards=metric('Heures validées',duration(sum(rows,r=>r.minutes_nettes)),jump(2))+metric('Coût validé HT',total(rows),jump(2))+metric('À rapprocher HT',total(rows.filter(x=>!x.rapprochee)),jump(2))+metric('À vérifier',pendingRows.length+' saisie'+(pendingRows.length!==1?'s':'')+' · '+expensesDue+' frais',jump(1))
   const dayCell=a=>{
    const n=week.filter(x=>x.jour===a).length
-   return control(dateLabel(a)+(n?' · '+n+' mission'+(n>1?'s':''):''),()=>{day=a;render()},(a===day?'chosen ':'')+(n?'busy':''),'<span>'+dateLabel(a,{weekday:'short'}).replace('.','')+'</span><strong>'+a.slice(-2)+'</strong>')
+   return control(dateLabel(a)+(n?' · '+n+' mission'+(n>1?'s':''):''),()=>{day=a;render();screenArea.querySelector('.roster .chosen')?.focus({preventScroll:true})},(a===day?'chosen ':'')+(n?'busy':''),'<span>'+dateLabel(a,{weekday:'short'}).replace('.','')+'</span><strong>'+a.slice(-2)+'</strong>')
   }
   const activeSites=new Set(week.map(x=>access(x)?.chantier_id).filter(Boolean)).size
   const count=(n,label)=>n+' '+label+(n>1?'s':'')
   const summary=week.length?[count(week.length,'mission'),count(activeSites,'chantier'),count(new Set(week.map(x=>x.chef_id)).size,'intervenant')].join(' &nbsp; · &nbsp; '):'Aucune mission cette semaine'
   const flagged=x=>control('Signalement · '+title(access(x))+' · '+progress(x).name,()=>openMission(x),'flagged',icon('flag')+'<span>Signalement · '+esc(title(access(x)))+' · '+esc(person(x.chef_id))+'</span>'+icon('right'))
   const urgent=alerts.length>1?`<details class="flags"><summary>${alerts.length} signalements cette semaine</summary>${alerts.map(flagged).join('')}</details>`:alerts.map(flagged).join('')
+  const dayList=week.filter(x=>x.jour===day).sort((a,b)=>(a.arrivee||'99').localeCompare(b.arrivee||'99'))
+  const statusClass=x=>x.statut==='signale'||x.reponse==='refuse'?'danger':x.etat==='brouillon'?'draft':x.statut==='fait'||x.reponse==='accepte'?'confirmed':'waiting'
+  const openLabel=x=>[slot(x),title(access(x)),progress(x).name,person(x.chef_id),progress(x).label].join(' · ')
+  function weeklyEntry(x){
+   const info=progress(x)
+   return control('Ouvrir '+openLabel(x),()=>openMission(x),'block '+x.etat+' '+statusClass(x),
+    `<small>${slot(x)}</small><b>${esc(title(access(x)))}</b>${expanded?'<span>'+esc(info.name)+'</span><em>'+esc(info.label)+'</em>':''}`)
+  }
+  function dailyEntry(x){
+   const info=progress(x)
+   return control('Détail · '+openLabel(x),()=>openMission(x),'dailyItem '+statusClass(x),
+    `<span class="timeSlot">${icon('clock')}${slot(x)}</span><span class="dailyTitle"><b>${esc(info.name)}</b><small>${esc(title(access(x)))}</small></span><span>${esc(person(x.chef_id))}</span><span class="dayStatus">${esc(info.label)}</span>${icon('right')}`)
+  }
+  const daily=expanded||!people.length?'':`<section class="daySheet" aria-live="polite">
+   <div class="row"><h2>${dateLabel(day)} <small>${count(dayList.length,'mission')}</small></h2>${control('Ajouter une mission le '+dateLabel(day),prepare,'addForDay',icon('add')+' Ajouter')}</div>
+   ${dayList.length?dayList.map(dailyEntry).join(''):empty('Aucune mission prévue pour cette journée.')}
+  </section>`
   return `<div class="desk">
    <div class="row lead"><div><h1>${section}</h1><small class="weekSummary">${summary}</small></div><div class="tools">${control('Création assistée',assistedMission,'promptBtn',icon('magic')+' Création assistée')}${control('Créer une mission',prepare,'primary create',icon('add')+' Nouvelle mission')}</div></div>
    <div class="monthly"><h2>${monthLabel}</h2><div class="metrics">${cards}</div></div>
@@ -447,9 +464,9 @@ function startUI(api,me){
    ${!people.length?`<section class="startTeam"><h2>${chef?'Aucune mission sur cette période':'Constituez votre équipe'}</h2><p>${chef?'Changez de semaine ou consultez toute l’équipe.':'Créez un accès et affectez un premier chantier pour commencer le planning.'}</p>${chef?btn('Toute l’équipe',()=>{chef='';render()}):btn('Créer un accès',invite,'primary')}</section>`:''}
    ${people.map(p=>'<b><i>'+esc(((p.prenom||'')[0]||'')+((p.nom||'')[0]||''))+'</i>'+esc(person(p.user_id))+'</b>'+dates.map(a=>{
     const list=week.filter(x=>x.chef_id===p.user_id&&x.jour===a)
-    return '<div class="'+(a===day?'current':'')+'">'+(list.map(x=>control('Ouvrir '+progress(x).name,()=>openMission(x),'block '+x.etat+' '+(x.statut==='signale'||x.reponse==='refuse'?'danger':x.reponse==='accepte'?'confirmed':'waiting'),`<small>${clock(x.arrivee)||'Libre'}${x.fin_prevue?' – '+clock(x.fin_prevue):''}</small><b>${esc(title(access(x)))}</b><span>${esc(progress(x).name)}</span><em>${progress(x).label}</em>`)).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();prepare()},'vacant',icon('add')))+'</div>'
+    return '<div class="'+(a===day?'current':'')+'">'+(list.map(weeklyEntry).join('')||control('Créer pour '+person(p.user_id)+' le '+dateLabel(a),()=>{day=a;chef=p.user_id;render();prepare()},'vacant',icon('add')))+'</div>'
    }).join('')).join('')}</div>
-   ${quick()}${validated()}<div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
+   ${daily}${quick()}${validated()}<div class="below"><section class="paper"><h2>Signalements de la semaine · ${alerts.length}</h2>${alerts.map(x=>control('Consulter le signalement',()=>openMission(x),'incident',esc(title(access(x)))+' · '+esc(person(x.chef_id))+'<small>'+esc(progress(x).note)+'</small>')).join('')||'<small>Aucun problème signalé</small>'}</section>
    <section class="paper"><h2>Coûts par chantier · ${monthLabel}</h2>${group(rows,r=>r.chantier_code+':'+r.societe_id).map(a=>control('Voir le relevé',jump(2),'cost','<span>'+esc(a[0].chantier_libelle)+'<small>'+esc(a[0].societe_nom)+'</small></span>'+duration(sum(a,r=>r.minutes_nettes))+'<b>'+total(a)+' HT</b>')).join('')||'<small>Aucun coût validé</small>'}</section></div></div>`
  }
  function planning(){
@@ -470,7 +487,7 @@ function startUI(api,me){
   if(admin&&large.matches)return dashboard(week,start,drafts,publish,go)
   const missions=week.filter(x=>x.jour===day)
   const scheduled=sum(missions,x=>x.fin_prevue&&x.arrivee?Math.max(0,mins(x.fin_prevue)-mins(x.arrivee)):0)
-  const isToday=day===today(),heading=isToday?'Aujourd’hui':dateLabel(day,{day:'numeric',month:'long'})
+  const isToday=day===today()
   
   const first=day.slice(0,7)+'-01',offset=(new Date(first+'T12:00Z').getUTCDay()+6)%7
   const next=shift(first,32).slice(0,7)+'-01',prev=shift(first,-1).slice(0,7)+'-01'
@@ -485,10 +502,8 @@ function startUI(api,me){
    return control(dateLabel(a),()=>{day=a;render()},[active?'on':'',a===today()?'today':'',week.some(x=>x.jour===a)?'busy':''].join(' '),`<span>${dateLabel(a,{weekday:'short'}).slice(0,3)}</span>${Number(a.slice(-2))}`)
   }).join('')
   return `<div class="layout"><div class="overview"><div class="scenic">
-    <div class="row">${toggle()}${expanded?`<div class="arrows">${control('Mois précédent',moveMonth(prev),'circle',icon('left'))}${control('Mois suivant',moveMonth(next),'circle',icon('right'))}</div>`:''}</div>
-    ${expanded?`<h1>${dateLabel(day,{month:'long',year:'numeric'})}</h1>${calendar}`:`<div class="row"><span class="overline">${dateLabel(day,{weekday:'long',day:'numeric',month:'long'})}</span>
-    <div class="arrows">${control('Semaine précédente',go(-7),'circle',icon('left'))}${control('Semaine suivante',go(7),'circle',icon('right'))}</div></div>
-    <h1>${admin?'Planning':heading}</h1>
+    <div class="row">${toggle()}<div class="arrows">${expanded?control('Mois précédent',moveMonth(prev),'circle',icon('left'))+control('Mois suivant',moveMonth(next),'circle',icon('right')):control('Semaine précédente',go(-7),'circle',icon('left'))+control('Semaine suivante',go(7),'circle',icon('right'))}</div></div>
+    ${expanded?`<h1>${dateLabel(day,{month:'long',year:'numeric'})}</h1>${calendar}`:`<h1>${dateLabel(day)}</h1>
     <div class="summary">${missions.length} mission${missions.length>1?'s':''}${scheduled?' <i></i> '+duration(scheduled)+' prévues':''}</div>
     <div class="week">${dayBtns}</div>`}</div>
     ${!isToday?btn('Revenir à aujourd’hui',()=>{day=today();render()},'plain backtoday'):''}
@@ -718,7 +733,11 @@ function startUI(api,me){
   document.body.classList.toggle('zoomed',expanded&&!selected&&view===0)
   if(inboxOpen!==undefined&&screenArea.querySelector('.inbox'))screenArea.querySelector('.inbox').open=inboxOpen
   const toolbar=screenArea.querySelector('.weekHead .tools:last-child')
-  if(toolbar)toolbar.prepend(el('chef'))
+  if(toolbar){
+   toolbar.prepend(el('chef'))
+   for(const node of screenArea.querySelectorAll('.roster .block'))node.title=node.getAttribute('aria-label').slice(7)
+   for(const node of screenArea.querySelectorAll('.roster>button'))node.setAttribute('aria-pressed',String(node.classList.contains('chosen')))
+  }
   const agendaToggle=screenArea.querySelector('.zoom')
   if(agendaToggle){
    agendaToggle.setAttribute('aria-expanded',String(expanded))

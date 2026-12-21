@@ -675,3 +675,76 @@ body .visit .slot{color:#393935}
  .office .desk .roster>button.busy{color:#b42738}
  body.office nav.direction:before{letter-spacing:.08em;font-size:9px}
 }
+
+/* Le planning indique les créneaux, la journée détaille les interventions. */
+@media(min-width:960px){
+ body.office:not(.zoomed) main{padding-top:28px}
+ .desk .monthly{margin:21px 0 11px;padding:16px 0}
+ .desk .priorities{margin-bottom:10px}
+ .office .desk .roster{margin:13px 0 0}
+ body.office:not(.zoomed) .desk .roster>div{min-height:84px;padding:6px;position:relative}
+ body.office:not(.zoomed) .desk .roster .block{min-height:44px;padding:5px 8px;line-height:1.35;border-radius:5px}
+ body.office:not(.zoomed) .desk .roster .block b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 0;font-size:12px}
+ body.office:not(.zoomed) .desk .roster .block small{font-size:11px;font-variant-numeric:tabular-nums}
+ .office .desk .roster .block+.block{margin-top:4px}
+ .office .desk .roster>button.chosen{box-shadow:inset 0 -2px #383833;background:#eaeae5}
+ .office .desk .roster>button.busy.chosen{box-shadow:inset 0 -2px #ad2537}
+ .office .desk .roster>div.current{background:#f8f8f5}
+ body.office:not(.zoomed) .desk .roster>b{padding:14px;flex-direction:row;align-items:flex-start;justify-content:flex-start;line-height:1.45;gap:8px;font-size:12px}
+ body.office:not(.zoomed) .desk .roster>b i{flex:none;width:29px;height:29px;margin-top:-4px}
+ .daySheet{margin:24px 0;background:#fff;border:1px solid #e1e1dc;border-radius:14px;overflow:hidden}
+ .daySheet>.row{padding:13px 19px}
+ .daySheet h2{margin:0;font-size:18px;font-weight:500;letter-spacing:-.03em}
+ .daySheet h2:first-letter{text-transform:uppercase}
+ .desk .daySheet h2 small{display:inline-block;margin-left:10px;color:#686862;font-weight:400}
+ .daySheet .addForDay,.timeSlot{display:flex;align-items:center;gap:8px;white-space:nowrap}
+ .daySheet .addForDay{font-size:12px;min-height:32px;padding:5px 10px}
+ .daySheet svg{width:16px;height:16px;flex:none}
+ body.office main .daySheet button.dailyItem{display:grid;grid-template-columns:145px minmax(0,1.9fr) minmax(0,1fr) 120px 18px;gap:16px;align-items:center;border:0;border-top:1px solid #eeeee9;border-radius:0;padding:13px 20px;text-align:left;width:100%;font-size:13px;background:#fff}
+ body.office main .daySheet button.dailyItem:hover,.daySheet .addForDay:hover{background:#f7f7f4}
+ .dailyTitle b{font-weight:500}
+ .desk .dailyTitle small{margin-top:2px;font-size:12px;color:#686862}
+ .dailyItem .dayStatus{font-size:12px;color:#65563c;display:flex;align-items:center;gap:8px}
+ .dailyItem .dayStatus:before{content:'';width:7px;height:7px;border-radius:100%;background:#ab946b}
+ .dailyItem.confirmed .dayStatus{color:#22221e}
+ .dailyItem.confirmed .dayStatus:before{background:#23231f}
+ .dailyItem.draft .dayStatus{color:#62625c}
+ .dailyItem.draft .dayStatus:before{background:white;border:1px solid #85857e}
+ .dailyItem.danger .dayStatus{color:#a32232}
+ .dailyItem.danger .dayStatus:before{background:#b52538}
+ .dailyItem svg{color:#797973}
+ .office .desk .roster .vacant{opacity:.35}
+ .office .desk .roster .vacant:hover{opacity:1}
+}
+@media(min-width:960px) and (max-width:1180px){
+ body.office:not(.zoomed) .desk .roster>div{padding:3px}
+ body.office:not(.zoomed) .desk .roster .block{padding:6px 4px}
+ body.office:not(.zoomed) .desk .roster .block small{font-size:10px}
+ body.office:not(.zoomed) .desk .roster .block b{font-size:11px}
+ body.office:not(.zoomed) .desk .roster>b{flex-direction:column;padding:13px 9px}
+ body.office main .daySheet button.dailyItem{grid-template-columns:116px minmax(0,1.9fr) minmax(0,1fr) 102px 16px;gap:10px;font-size:12px;padding:12px 14px}
+}
+@media(max-width:959px){
+ .agenda .visit{padding:14px 16px;margin:9px 0}
+ .agenda .visit strong{font-size:17px;margin:7px 0 3px;letter-spacing:-.025em}
+ .agenda .visit .slot{font-size:13px;font-weight:500}
+ .agenda .visit .badge{font-size:11px;padding:3px 8px}
+ .agenda .visit progress.track{margin:9px 0 5px;height:3px}
+ .agenda .visit small:last-child{font-size:11px}
+ body .agenda .inbox{padding:10px 14px;font-size:13px}
+ body .agenda .sectionline{margin:14px 0 8px}
+ body .agenda .sectionline h2{margin:0}
+ body .overview .scenic:not(.cover){padding:14px 16px}
+ body .overview .scenic .zoom{margin:0 0 5px;min-height:39px;padding:7px 12px}
+ body .overview .scenic h1{font-size:27px}
+}
+@media(max-width:959px){
+ body .overview .scenic .week{margin-top:12px}
+ body .overview .scenic h1{font-size:clamp(21px,6.1vw,27px);margin:7px 0 3px}
+ body .agenda .inbox:not([open]){background:none;border:0;box-shadow:none;padding:0 2px;margin:9px 0 0}
+ .agenda .inbox summary{min-height:40px;line-height:40px}
+ body .agenda .sectionline{margin:5px 0 8px}
+ .agenda .visit .track{height:3px}
+ body:has(.agenda) header{height:65px}
+ body .agenda .visit{padding:12px 15px}
+}
